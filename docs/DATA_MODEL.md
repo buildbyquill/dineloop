@@ -153,8 +153,14 @@ A QR scan alone does not create an occupied state; a session becomes operational
 
 ### `staff`
 - `id`, `restaurant_id`, `name`, `role` CHECK (`owner`, `manager`, `waiter`, `kitchen`)
+- `auth_user_id` UUID nullable unique FK → Supabase Auth user; provisioned and linked by an authorized owner, never created by the app
 - `account_status` CHECK (`active`, `disabled`)
 - `created_at`
+
+### `staff_auth_sessions` and `staff_login_rate_limits`
+- `staff_auth_sessions` stores server-side session IDs, Auth user/restaurant scope, expiry and revocation timestamps. Only the server service role may access it; browser roles have no table privileges.
+- `staff_login_rate_limits` stores HMAC-hashed IP/email keys and attempt counts for a rolling 10-minute window. An atomic service-role-only RPC caps each key at 10 attempts.
+- Migration `0008_staff_auth_sessions.sql` adds these objects. Its application and live RLS/Auth behavior are unverified until the authorized staging project is available.
 
 ## Derived values
 

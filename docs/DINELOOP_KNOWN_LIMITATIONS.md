@@ -31,11 +31,13 @@ This document records what is **not** production-ready, what could not be verifi
 
 ## 3. Authentication, authorization and security
 
-- **File-backed identity and sessions.** Staff accounts and server sessions are JSON files. This is adequate for a single-instance local demo, not for horizontal scaling. Supabase Auth or a shared session store is required before that.
-- **No middleware gate.** Admin, kitchen and setup pages render behind a client `StaffGate`, and every API independently verifies the session. An unauthenticated visitor can still download the admin page bundle (but receives no data and cannot mutate).
-- **`SESSION_SECRET` is required in production.** Session creation fails closed with `503 AUTH_CONFIG` when it is missing.
-- **Login rate limiting is in-process** (10 attempts per IP+username per 10 minutes), reset on restart and not shared between instances.
-- **Demo login is development-only.** `/api/auth/demo-login` is disabled in production builds, when Supabase is active, or when `TF_DEMO_AUTH=off`.
+- **Supabase staff authentication is IMPLEMENTED BUT NOT LIVE-VERIFIED.** Supabase mode verifies email/password with Supabase Auth, then loads the active staff role and restaurant scope from the server-side `staff` row. Staff identities must be owner-provisioned and linked through `staff.auth_user_id`; the application does not create or invite users.
+- **Migration `0008_staff_auth_sessions.sql` is not applied or live-verified.** It adds the Auth link, private server-side session registry, and shared rate-limit RPC. Live Auth, session persistence, database permissions and shared limiting remain BLOCKED without authorized Supabase project access.
+- **Local auth remains file-backed by design.** Local accounts and sessions use JSON files and are intended for development/tests on one instance, not horizontal production scaling.
+- **Middleware protects `/admin`, `/kitchen` and `/setup` with a signed, expiring cookie check.** API routes additionally validate the active server-side session and role. Middleware itself does not query session revocation state; a revoked cookie may pass the page gate until its signed expiry, but protected APIs reject it.
+- **`SESSION_SECRET` is required in production.** Session creation fails closed with `503 AUTH_CONFIG` when it is missing. Use the same high-entropy secret across instances.
+- **Supabase login rate limiting is database-backed in code** (atomic maximum of 10 attempts per IP/email per rolling 10 minutes); the local adapter retains an in-process limiter for development. Supabase behavior is covered by mocks, not a live database.
+- **Demo login is development-only.** `/api/auth/demo-login` is disabled in production, when Supabase is active, or when `TF_DEMO_AUTH=off`.
 - **Guest access is table/token-scoped, not account-based.** A guest with `?table=N` can read that table's open-session orders. Order/session-bound writes are bound to the browser guest token, but a tokenless legacy row or a diner who never placed an order can still read table orders. Production should add authenticated diner accounts.
 - **Guest token is browser-local.** Clearing storage or switching phones starts a new token until staff link it.
 - **No penetration or load test.** Authorization, IDOR and tenant-scope checks are asserted by the API suite; a professional security review and load testing were not performed.
@@ -86,8 +88,6 @@ This document records what is **not** production-ready, what could not be verifi
 - **Discounts are modelled but always zero.** `discountPaise` exists in bill previews and is returned as `0`.
 - **No multi-tenant onboarding flow in tests.** Tenant isolation is enforced by restaurant id in the domain and migrations, but only one demo restaurant is exercised at runtime.
 - **Lint warnings are accepted at the recorded ceiling.** The build passes with 0 errors and 6 warnings; new warnings should be treated as regressions.
-- **Repository hygiene.** All work is uncommitted on top of the initial commit `9ffbe12`, and `reference-repos/` plus `test-results/` are local research/artefacts. There is no commit boundary to bisect regressions.
-
 ## 10. Explicitly unverified claims
 
 The following were **not** performed in this environment and must not be claimed as complete:

@@ -1,6 +1,6 @@
 # DineLoop — Environment Setup
 
-**Last verified:** 2026-12-10
+**Last verified:** 2026-12-10 (local auth and Supabase auth mock contracts)
 **Repository:** `C:\Users\MOTILAL PRASAD\Downloads\Dineloop` (package name `tableflow`)
 **App type:** Next.js 15.5 App Router, React 19.1, TypeScript 5.9, Tailwind 3.4.
 
@@ -47,7 +47,7 @@ Useful demo sign-ins (created on first start unless overridden by `TF_SEED_*_PAS
 | Manager | `manager` | `demo-manager-pass` |
 | Kitchen | `kitchen` | `demo-kitchen-pass` |
 
-These are demo credentials. Replace them before any shared or pilot deployment.
+These are local demo credentials only. Supabase mode uses staff email/password identities provisioned and linked by an authorized owner; the application does not create or invite Auth users.
 
 ---
 
@@ -62,19 +62,26 @@ Copy `.env.example` to `.env` only when you need a non-default configuration. **
 | `DATA_ADAPTER` | `local` or `supabase` | `local` in development; `supabase` in production |
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL used by the server adapter | Required for `supabase` |
 | `SUPABASE_SERVICE_ROLE_KEY` | Server-only access to `app_states` | Required for `supabase`; never expose to browser code |
+| `SUPABASE_AUTH_ANON_KEY` | Project anon key used by the server-side Supabase Auth sign-in client | Required for staff sign-in with `supabase`; do not expose through browser code |
 | `SUPABASE_RESTAURANT_ID` | Tenant row selected by the adapter | `rest_olive_kitchen` |
 
 Set `DATA_ADAPTER=supabase` explicitly for production. The application refuses to use the anon key for server persistence and does not fall back to local storage if Supabase configuration or the connection is invalid. The runtime stores one JSONB snapshot per restaurant in `app_states`; normalized tables in the migrations remain a target schema, not the current read/write path. A restaurant ID other than the demo default must already have a provisioned `app_states` row and matching staff accounts.
 
 ### 3.2 Authentication
 
+With `DATA_ADAPTER=supabase`, staff sign-in uses Supabase Auth email/password. A staff row must be linked to the Auth user with `staff.auth_user_id`, be active, and belong to `SUPABASE_RESTAURANT_ID`. The app derives role and restaurant scope from that server-side row. Authorized owners must provision/link identities separately; the app never creates or invites staff. Migration `0008_staff_auth_sessions.sql` adds the identity link, private session registry and shared atomic login limiter. Apply it only after checking the authorised project's migration history.
+
+With the local adapter, the seeded username/password accounts and JSON session store remain available for development and tests. The production `/api/auth/demo-login` route is disabled regardless of `TF_DEMO_AUTH`.
+
 | Variable | Purpose | Behaviour when unset |
 |---|---|---|
-| `SESSION_SECRET` | Signs the HttpOnly staff session cookie (32+ random chars) | Session creation fails with `503 AUTH_CONFIG` in production; development has a local fallback |
+| `SESSION_SECRET` | Shared signing secret for the HttpOnly staff session cookie (at least 32 random characters; identical across instances) | Session creation fails with `503 AUTH_CONFIG` in production; development has a local fallback |
 | `TF_SEED_OWNER_PASSWORD` | Seed owner password | `demo-owner-pass` |
 | `TF_SEED_MANAGER_PASSWORD` | Seed manager password | `demo-manager-pass` |
 | `TF_SEED_KITCHEN_PASSWORD` | Seed kitchen password | `demo-kitchen-pass` |
-| `TF_DEMO_AUTH` | `off` disables `/api/auth/demo-login` | Demo login enabled in development only |
+| `TF_DEMO_AUTH` | `off` disables local development `/api/auth/demo-login` | Enabled only for local development; never allowed in production or Supabase mode |
+
+Supabase login attempts are counted by an atomic database function, keyed by an HMAC of IP and normalized email, with a maximum of 10 attempts per rolling 10-minute window. The session cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` in production. Middleware gates `/admin`, `/kitchen` and `/setup`; APIs still validate the active server-side session and role for every protected operation.
 
 ### 3.3 Payments (sandbox only)
 
@@ -114,8 +121,9 @@ Migrations live in `supabase/migrations/`:
 | `0005_mvp_fulfilment_and_loyalty_orders.sql` | MVP fulfilment/loyalty order extensions | **Unverified** |
 | `0006_recommendations_and_refunds.sql` | Pairings, recommendation telemetry, refund ledger (Phase 5/7) | **Unverified** |
 | `0007_table_qr_tokens.sql` | Per-table QR access tokens | **Unverified** |
+| `0008_staff_auth_sessions.sql` | Supabase Auth staff links, server-only sessions, and shared login rate limiting | **Unverified; not applied here** |
 
-Migration status could not be queried: `supabase/config.toml` and authorised staging credentials were not supplied. Applying pending migrations and verifying live RLS are **BLOCKED** until the project owner provides access.
+Migration status could not be queried: `supabase/config.toml` and authorised staging credentials were not supplied. Applying pending migrations and verifying live RLS or Auth behavior are **BLOCKED** until the project owner provides access.
 
 ---
 

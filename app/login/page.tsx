@@ -11,6 +11,7 @@ interface SessionInfo {
   authenticated: boolean;
   session: { name: string; role: string } | null;
   demoMode: boolean;
+  authMode: 'local' | 'supabase';
 }
 
 function safeNext(value: string | null) {
@@ -81,11 +82,12 @@ function LoginContent() {
 
           <form className="mt-5 space-y-3" onSubmit={signIn}>
             <div>
-              <Label htmlFor="username">Username</Label>
+              <Label htmlFor="username">{info?.authMode === 'supabase' ? 'Staff email' : 'Username'}</Label>
               <Input
                 id="username"
                 name="username"
-                autoComplete="username"
+                type={info?.authMode === 'supabase' ? 'email' : 'text'}
+                autoComplete={info?.authMode === 'supabase' ? 'email' : 'username'}
                 value={username}
                 onChange={(event) => setUsername(event.target.value)}
                 required

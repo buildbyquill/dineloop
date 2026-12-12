@@ -1,25 +1,34 @@
 import { NextResponse } from 'next/server';
-import { demoAuthEnabled, getStaffSession } from '@/lib/auth';
+import { demoAuthEnabled, getStaffAuthMode, getStaffSession } from '@/lib/auth';
+import { errorResponse } from '@/lib/server/respond';
 
 export const dynamic = 'force-dynamic';
 
 /** Describes the current staff session. Never returns credentials or restaurant secrets. */
 export async function GET(request: Request) {
-  const session = await getStaffSession(request);
-  const demoMode = await demoAuthEnabled();
-  return NextResponse.json(
-    {
-      authenticated: Boolean(session),
-      session: session
-        ? {
-            name: session.name,
-            role: session.role,
-            restaurantId: session.restaurantId,
-            expiresAt: session.expiresAt,
-          }
-        : null,
-      demoMode,
-    },
-    { headers: { 'Cache-Control': 'no-store' } },
-  );
+  try {
+    const [session, demoMode, authMode] = await Promise.all([
+      getStaffSession(request),
+      demoAuthEnabled(),
+      getStaffAuthMode(),
+    ]);
+    return NextResponse.json(
+      {
+        authenticated: Boolean(session),
+        session: session
+          ? {
+              name: session.name,
+              role: session.role,
+              restaurantId: session.restaurantId,
+              expiresAt: session.expiresAt,
+            }
+          : null,
+        demoMode,
+        authMode,
+      },
+      { headers: { 'Cache-Control': 'no-store' } },
+    );
+  } catch (error) {
+    return errorResponse(error);
+  }
 }

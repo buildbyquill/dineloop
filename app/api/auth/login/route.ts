@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 import { authenticate, normalizeUsername } from '@/lib/auth/accounts';
-import { demoAuthEnabled } from '@/lib/auth';
-import { issueSession, sessionCookie } from '@/lib/auth/session';
+import { demoAuthEnabled, issueStaffSession } from '@/lib/auth';
+import { getAdapter } from '@/lib/data';
+import { authenticateSupabaseStaff, consumeSupabaseLoginAttempt, hashLoginRateLimitKey } from '@/lib/auth/supabase-provider';
+import { sessionCookie, type StaffPrincipal } from '@/lib/auth/session';
 import { DomainError } from '@/lib/domain/rules';
 import { errorResponse } from '@/lib/server/respond';
 
@@ -11,10 +13,17 @@ const WINDOW_MS = 10 * 60 * 1000;
 const MAX_ATTEMPTS = 10;
 const attempts = new Map<string, { count: number; resetAt: number }>();
 
+function clientIp(request: Request) {
+  return (
+    request.headers.get('cf-connecting-ip')?.trim() ||
+    request.headers.get('x-real-ip')?.trim() ||
+    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    'local'
+  );
+}
+
 function clientKey(request: Request, username: string) {
-  const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
-  const ip = forwarded || 'local';
-  return `${ip}:${username}`;
+  return `${clientIp(request)}:${username}`;
 }
 
 function assertNotRateLimited(key: string) {
@@ -36,7 +45,7 @@ function recordFailure(key: string) {
   entry.count += 1;
 }
 
-/** Staff sign-in. Passwords are verified against salted scrypt hashes server-side. */
+/** Local uses scrypt credentials; Supabase mode verifies staff identity through Supabase Auth. */
 export async function POST(request: Request) {
   try {
     const body = (await request.json().catch(() => null)) as
@@ -48,17 +57,29 @@ export async function POST(request: Request) {
       throw new DomainError('VALIDATION_ERROR', 'Enter your username and password.', 400);
     }
 
+    const adapter = await getAdapter();
     const key = clientKey(request, username);
-    assertNotRateLimited(key);
-
-    const account = await authenticate(username, password);
+    let account: StaffPrincipal | null;
+    if (adapter.name === 'supabase') {
+      if (!username.includes('@')) {
+        throw new DomainError('VALIDATION_ERROR', 'Enter your staff email address.', 400);
+      }
+      const keyHash = hashLoginRateLimitKey(clientIp(request), username);
+      if (!(await consumeSupabaseLoginAttempt(keyHash))) {
+        throw new DomainError('TOO_MANY_ATTEMPTS', 'Too many sign-in attempts. Try again later.', 429);
+      }
+      account = await authenticateSupabaseStaff(username, password);
+    } else {
+      assertNotRateLimited(key);
+      account = await authenticate(username, password);
+    }
     if (!account) {
-      recordFailure(key);
+      if (adapter.name === 'local') recordFailure(key);
       throw new DomainError('INVALID_CREDENTIALS', 'Invalid username or password.', 401);
     }
-    attempts.delete(key);
+    if (adapter.name === 'local') attempts.delete(key);
 
-    const { token, session } = await issueSession(account);
+    const { token, session } = await issueStaffSession(account);
     const response = NextResponse.json(
       {
         ok: true,

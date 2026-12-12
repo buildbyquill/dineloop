@@ -1758,6 +1758,19 @@ test('forged, expired and unsigned session tokens are rejected', async () => {
   assert.equal(unknownRes.status, 401);
 });
 
+test('middleware redirects unauthenticated staff pages and admits a valid signed cookie', async () => {
+  const anonymous = await fetch(`${BASE}/admin`, { redirect: 'manual' });
+  assert.equal(anonymous.status, 307);
+  assert.match(anonymous.headers.get('location') ?? '', /\/login\?next=%2Fadmin/);
+
+  const cookie = await login('manager');
+  const authenticated = await fetch(`${BASE}/admin`, {
+    headers: { Cookie: cookie },
+    redirect: 'manual',
+  });
+  assert.notEqual(authenticated.status, 307);
+});
+
 test('guests cannot perform staff mutations and client-supplied roles are ignored', async () => {
   await resetState();
   const snapshot = await state();
@@ -2549,35 +2562,117 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
   }
 
   const rows = new Map();
-  const apiKeys = [];
+  rows.set('rest_olive_kitchen', {
+    restaurant_id: 'rest_olive_kitchen',
+    data: snapshotA,
+    version: snapshotA.version,
+    updated_at: snapshotA.generatedAt,
+  });
+  const staffRows = [];
+  const authSessions = new Map();
+  const authUsers = new Map();
+  const rateLimits = new Map();
+  const serviceApiKeys = [];
+  const authApiKeys = [];
   const tenantFilters = [];
   const serviceRoleKey = 'test-service-role-key';
+  const authAnonKey = 'test-auth-anon-key';
   postgrestServer = createServer((request, response) => {
-    apiKeys.push(request.headers.apikey);
-    if (request.headers.apikey !== serviceRoleKey) {
-      response.writeHead(401, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify({ message: 'service role required' }));
-      return;
-    }
-
     const url = new URL(request.url, 'http://127.0.0.1');
     const restaurantId = (url.searchParams.get('restaurant_id') ?? '').replace(/^eq\./, '');
     if (restaurantId) tenantFilters.push(restaurantId);
-    if (url.pathname !== '/rest/v1/app_states') {
-      response.writeHead(404);
-      response.end();
-      return;
-    }
 
     let body = '';
     request.on('data', (chunk) => { body += chunk; });
     request.on('end', () => {
-      const row = rows.get(restaurantId);
       const send = (status, data) => {
         response.writeHead(status, { 'Content-Type': 'application/json' });
         response.end(JSON.stringify(data));
       };
 
+      const requestBody = body ? JSON.parse(body) : {};
+      if (url.pathname === '/auth/v1/token') {
+        authApiKeys.push(request.headers.apikey);
+        const user = authUsers.get(requestBody.email);
+        if (request.headers.apikey !== authAnonKey) return send(401, { message: 'anon key required' });
+        if (!user || requestBody.password !== user.password) {
+          return send(400, { message: 'Invalid login credentials', code: 'invalid_credentials' });
+        }
+        const now = new Date().toISOString();
+        return send(200, {
+          access_token: `access-${user.id}`,
+          token_type: 'bearer',
+          expires_in: 3600,
+          expires_at: Math.floor(Date.now() / 1000) + 3600,
+          refresh_token: `refresh-${user.id}`,
+          user: {
+            id: user.id,
+            aud: 'authenticated',
+            role: 'authenticated',
+            email: requestBody.email,
+            email_confirmed_at: now,
+            app_metadata: { provider: 'email', providers: ['email'] },
+            user_metadata: {},
+            created_at: now,
+            updated_at: now,
+            is_anonymous: false,
+          },
+        });
+      }
+
+      serviceApiKeys.push(request.headers.apikey);
+      if (request.headers.apikey !== serviceRoleKey) {
+        return send(401, { message: 'service role required' });
+      }
+
+      if (url.pathname === '/rest/v1/rpc/consume_staff_login_attempt') {
+        const count = rateLimits.get(requestBody.p_key_hash) ?? 0;
+        if (count >= 10) return send(200, false);
+        rateLimits.set(requestBody.p_key_hash, count + 1);
+        return send(200, true);
+      }
+
+      if (url.pathname === '/rest/v1/staff') {
+        const authUserId = (url.searchParams.get('auth_user_id') ?? '').replace(/^eq\./, '');
+        const accountStatus = (url.searchParams.get('account_status') ?? '').replace(/^eq\./, '');
+        const selected = (url.searchParams.get('select') ?? '').split(',').map((field) => field.trim());
+        const matches = staffRows.filter(
+          (staff) =>
+            staff.auth_user_id === authUserId &&
+            staff.restaurant_id === restaurantId &&
+            staff.account_status === accountStatus,
+        );
+        return send(200, matches.map((staff) => Object.fromEntries(selected.map((field) => [field, staff[field]]))));
+      }
+
+      if (url.pathname === '/rest/v1/staff_auth_sessions') {
+        const sessionId = (url.searchParams.get('session_id') ?? '').replace(/^eq\./, '');
+        const session = authSessions.get(sessionId);
+        if (request.method === 'POST') {
+          authSessions.set(requestBody.session_id, requestBody);
+          return send(201, []);
+        }
+        if (request.method === 'PATCH') {
+          if (!session || session.restaurant_id !== restaurantId || session.revoked_at) return send(200, []);
+          Object.assign(session, requestBody);
+          return send(200, []);
+        }
+        if (request.method === 'GET') {
+          if (
+            !session ||
+            session.restaurant_id !== restaurantId ||
+            session.revoked_at ||
+            new Date(session.expires_at).getTime() <= Date.now()
+          ) {
+            return send(200, []);
+          }
+          const selected = (url.searchParams.get('select') ?? '').split(',').map((field) => field.trim());
+          return send(200, [Object.fromEntries(selected.map((field) => [field, session[field]]))]);
+        }
+      }
+
+      if (url.pathname !== '/rest/v1/app_states') return send(404, { message: 'not found' });
+      const row = rows.get(restaurantId);
       if (request.method === 'GET') {
         if (!row) return send(200, []);
         const selected = (url.searchParams.get('select') ?? '').split(',').map((field) => field.trim());
@@ -2585,7 +2680,7 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
       }
 
       if (request.method === 'POST') {
-        const inserted = JSON.parse(body);
+        const inserted = requestBody;
         rows.set(inserted.restaurant_id, inserted);
         return send(201, []);
       }
@@ -2593,8 +2688,7 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
       if (request.method === 'PATCH') {
         const expectedVersion = Number((url.searchParams.get('version') ?? '').replace(/^eq\./, ''));
         if (!row || row.version !== expectedVersion) return send(200, []);
-        const update = JSON.parse(body);
-        Object.assign(row, update);
+        Object.assign(row, requestBody);
         return send(200, [{ version: row.version }]);
       }
 
@@ -2620,6 +2714,17 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
   tenantBSnapshot.restaurant.id = tenantBId;
   tenantBSnapshot.adapter = 'supabase';
   for (const table of tenantBSnapshot.tables) table.qrToken = randomBytes(32).toString('base64url');
+  const managerBId = '00000000-0000-4000-8000-000000000002';
+  const kitchenBId = '00000000-0000-4000-8000-000000000003';
+  const ownerAId = '00000000-0000-4000-8000-000000000001';
+  authUsers.set('manager-b@example.test', { id: managerBId, password: 'manager-b-secret' });
+  authUsers.set('kitchen-b@example.test', { id: kitchenBId, password: 'kitchen-b-secret' });
+  authUsers.set('owner-a@example.test', { id: ownerAId, password: 'owner-a-secret' });
+  staffRows.push(
+    { auth_user_id: managerBId, name: 'Tenant B Manager', role: 'manager', restaurant_id: tenantBId, account_status: 'active' },
+    { auth_user_id: kitchenBId, name: 'Tenant B Kitchen', role: 'kitchen', restaurant_id: tenantBId, account_status: 'active' },
+    { auth_user_id: ownerAId, name: 'Tenant A Owner', role: 'owner', restaurant_id: 'rest_olive_kitchen', account_status: 'active' },
+  );
   rows.set(tenantBId, {
     restaurant_id: tenantBId,
     data: tenantBSnapshot,
@@ -2640,7 +2745,7 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
       TF_DEMO_AUTH: 'off',
       DATA_ADAPTER: 'supabase',
       NEXT_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${address.port}`,
-      NEXT_PUBLIC_SUPABASE_ANON_KEY: 'test-anon-key-must-not-be-used',
+      SUPABASE_AUTH_ANON_KEY: authAnonKey,
       SUPABASE_SERVICE_ROLE_KEY: serviceRoleKey,
     },
   });
@@ -2648,15 +2753,23 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
   server.stderr.on('data', (chunk) => { serverLog += chunk.toString(); });
 
   await waitForServer();
-  const snapshot = await state('manager');
+  const tableA = snapshotA.tables.find((table) => table.tableNumber === 7);
+  assert.ok(tableA);
+  const snapshotResponse = await api(
+    'GET',
+    `/api/state?table=7&k=${encodeURIComponent(tableA.qrToken)}`,
+  );
+  const snapshot = snapshotResponse.data;
+  assert.equal(snapshotResponse.status, 200);
   assert.equal(snapshot.adapter, 'supabase');
   assert.equal(snapshot.restaurant.id, 'rest_olive_kitchen');
-  assert.ok(snapshot.tables.length > 0);
+  assert.deepEqual(snapshot.tables.map((table) => table.tableNumber), [7]);
 
-  const updated = await mutateAs('manager', {
-    type: 'SET_DELAY',
-    orderId: 'order_103',
-    delayed: true,
+  const updated = await api('POST', '/api/mutations', {
+    type: 'PLACE_ORDER',
+    tableNumber: 7,
+    tableToken: tableA.qrToken,
+    lines: [{ key: 'tenant-a-order', menuItemId: 'item_brownie', quantity: 1, options: [], notes: '' }],
   });
   assert.equal(updated.status, 200, JSON.stringify(updated.data));
   assert.equal(updated.data.adapter, 'supabase');
@@ -2664,8 +2777,11 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
   assert.ok(persisted);
   assert.equal(persisted.data.restaurant.id, 'rest_olive_kitchen');
   assert.ok(persisted.version > snapshot.version);
-  assert.ok(apiKeys.length > 0);
-  assert.ok(apiKeys.every((key) => key === serviceRoleKey), 'Supabase requests must use only the service-role key');
+  assert.ok(serviceApiKeys.length > 0);
+  assert.ok(
+    serviceApiKeys.every((key) => key === serviceRoleKey),
+    'server-side persistence must use only the service-role key',
+  );
   assert.deepEqual(new Set(tenantFilters), new Set(['rest_olive_kitchen']));
 
   const crossTenantRead = await api(
@@ -2688,7 +2804,7 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
       TF_DEMO_AUTH: 'off',
       DATA_ADAPTER: 'supabase',
       NEXT_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${address.port}`,
-      NEXT_PUBLIC_SUPABASE_ANON_KEY: 'test-anon-key-must-not-be-used',
+      SUPABASE_AUTH_ANON_KEY: authAnonKey,
       SUPABASE_SERVICE_ROLE_KEY: serviceRoleKey,
       SUPABASE_RESTAURANT_ID: tenantBId,
     },
@@ -2712,5 +2828,66 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
   assert.equal(tenantBOrder.status, 200, JSON.stringify(tenantBOrder.data));
   assert.ok(rows.get(tenantBId).version > tenantBSnapshot.version);
   assert.equal(rows.get('rest_olive_kitchen').version, tenantAVersion, 'restaurant B writes must not modify A');
+
+  const managerLogin = await api('POST', '/api/auth/login', {
+    username: 'manager-b@example.test',
+    password: 'manager-b-secret',
+  });
+  assert.equal(managerLogin.status, 200, JSON.stringify(managerLogin.data));
+  assert.equal(managerLogin.data.session.role, 'manager');
+  assert.equal(managerLogin.data.session.restaurantId, tenantBId);
+  const managerSetCookies =
+    typeof managerLogin.headers.getSetCookie === 'function'
+      ? managerLogin.headers.getSetCookie()
+      : [managerLogin.headers.get('set-cookie') ?? ''];
+  const managerCookie = managerSetCookies.map((value) => value.split(';')[0]).filter(Boolean).join('; ');
+  assert.match(managerSetCookies.join('; '), /HttpOnly/i);
+  assert.match(managerSetCookies.join('; '), /SameSite=Lax/i);
+  assert.match(managerCookie, /tf_session=/);
+
+  const managerSession = await api('GET', '/api/auth/session', undefined, managerCookie);
+  assert.equal(managerSession.data.authenticated, true);
+  assert.equal(managerSession.data.authMode, 'supabase');
+  assert.equal(managerSession.data.session.role, 'manager');
+  assert.equal((await api('GET', '/api/tables/qr', undefined, managerCookie)).status, 200);
+
+  const crossTenantLogin = await api('POST', '/api/auth/login', {
+    username: 'owner-a@example.test',
+    password: 'owner-a-secret',
+  });
+  assert.equal(crossTenantLogin.status, 401, 'tenant A staff identity must not authenticate in tenant B');
+
+  const kitchenLogin = await api('POST', '/api/auth/login', {
+    username: 'kitchen-b@example.test',
+    password: 'kitchen-b-secret',
+  });
+  assert.equal(kitchenLogin.status, 200, JSON.stringify(kitchenLogin.data));
+  const kitchenSetCookies =
+    typeof kitchenLogin.headers.getSetCookie === 'function'
+      ? kitchenLogin.headers.getSetCookie()
+      : [kitchenLogin.headers.get('set-cookie') ?? ''];
+  const kitchenCookie = kitchenSetCookies[0].split(';')[0];
+  assert.equal((await api('GET', '/api/tables/qr', undefined, kitchenCookie)).status, 403);
+
+  const logout = await api('POST', '/api/auth/logout', undefined, managerCookie);
+  assert.equal(logout.status, 200);
+  assert.equal((await api('GET', '/api/tables/qr', undefined, managerCookie)).status, 401);
+
+  for (let attempt = 0; attempt < 9; attempt += 1) {
+    const invalid = await api('POST', '/api/auth/login', {
+      username: 'manager-b@example.test',
+      password: 'wrong-password',
+    });
+    assert.equal(invalid.status, 401);
+  }
+  const rateLimited = await api('POST', '/api/auth/login', {
+    username: 'manager-b@example.test',
+    password: 'manager-b-secret',
+  });
+  assert.equal(rateLimited.status, 429);
+
+  assert.ok(authApiKeys.length > 0);
+  assert.ok(authApiKeys.every((key) => key === authAnonKey), 'password verification must use the configured Auth key');
+  assert.ok(serviceApiKeys.every((key) => key === serviceRoleKey));
   assert.deepEqual(new Set(tenantFilters), new Set(['rest_olive_kitchen', tenantBId]));
 });

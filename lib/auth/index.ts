@@ -2,20 +2,38 @@ import { getAdapter, getDataRestaurantId } from '@/lib/data';
 import { DomainError } from '@/lib/domain/rules';
 import type { StaffRole } from '@/lib/domain/types';
 import { findAccountById } from './accounts';
-import { resolveSession, type StaffSession } from './session';
+import { isDemoAuthenticationAllowed } from './demo-mode';
+import { createSupabaseSessionStore, findSupabaseStaffByAuthUserId } from './supabase-provider';
+import { issueSession, resolveSession, revokeSessionToken, type StaffPrincipal, type StaffSession } from './session';
+import type { SessionStore } from './session';
 
 export type { StaffSession } from './session';
 
 /** Resolves the verified staff session for a request, or null for guests. */
 export async function getStaffSession(request: Request): Promise<StaffSession | null> {
-  try {
-    const session = await resolveSession(request, findAccountById);
-    return session?.restaurantId === getDataRestaurantId() ? session : null;
-  } catch (error) {
-    if (error instanceof DomainError) throw error;
-    console.warn('[tableflow] session resolution failed', error);
-    return null;
-  }
+  const adapter = await getAdapter();
+  const session =
+    adapter.name === 'local'
+      ? await resolveSession(request, findAccountById)
+      : await resolveSession(request, findSupabaseStaffByAuthUserId, createSupabaseSessionStore());
+  return session?.restaurantId === getDataRestaurantId() ? session : null;
+}
+
+export async function getStaffAuthMode(): Promise<'local' | 'supabase'> {
+  return (await getAdapter()).name;
+}
+
+export async function issueStaffSession(principal: StaffPrincipal) {
+  const adapter = await getAdapter();
+  const store = adapter.name === 'supabase' ? createSupabaseSessionStore() : undefined;
+  return issueSession(principal, store);
+}
+
+export async function revokeStaffSession(token: string | null): Promise<void> {
+  const adapter = await getAdapter();
+  const store: SessionStore | undefined =
+    adapter.name === 'supabase' ? createSupabaseSessionStore() : undefined;
+  return revokeSessionToken(token, store);
 }
 
 /** Throws 401 when signed out and 403 when the staff role is not allowed. */
@@ -32,11 +50,9 @@ export async function requireStaff(request: Request, allow?: StaffRole[]): Promi
 
 /** Demo-only convenience login, available strictly on the local adapter in development. */
 export async function demoAuthEnabled(): Promise<boolean> {
-  if (process.env.NODE_ENV === 'production') return false;
-  if (process.env.TF_DEMO_AUTH === 'off') return false;
   try {
     const adapter = await getAdapter();
-    return adapter.name === 'local';
+    return isDemoAuthenticationAllowed(process.env, adapter.name);
   } catch {
     return false;
   }
