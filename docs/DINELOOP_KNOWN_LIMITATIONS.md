@@ -9,13 +9,14 @@ This document records what is **not** production-ready, what could not be verifi
 
 ## 1. Persistence, Supabase and migrations
 
-- **Supabase is unverified at runtime — BLOCKED.** No `NEXT_PUBLIC_SUPABASE_URL`, anon key, service-role key or `supabase/config.toml` exists in this environment. All automated tests ran through `LocalDemoAdapter` (`data/demo-store.json`).
-- **No migration has been applied to a live project.** `0001`–`0006` are committed source only. `0006_recommendations_and_refunds.sql` was added for Phase 5/7 schema parity and deliberately **not applied**.
-- **Normalized tables are a target schema, not the runtime path.** The adapter reads/writes a single JSONB snapshot row (`app_states`) with optimistic version checking. Relational constraints, foreign keys and RLS in the migrations are therefore not exercised by the app.
-- **RLS isolation is unproven — BLOCKED.** Policies exist in `0002`/`0004`/`0006`, but no test asserts cross-tenant denial against a live database.
+- **Live Supabase verification is BLOCKED.** No authorised project URL, anon key, service-role key, database URL or `supabase/config.toml` is available. The Supabase adapter has mocked PostgREST and contract tests, but no live database round-trip was performed.
+- **Migration status is unverified.** Migrations `0001`–`0007` are present as source, but without project access this environment cannot determine which (if any) are applied remotely. Do not treat source-level RLS checks as evidence that staging policies are active.
+- **The JSONB snapshot remains the runtime write path.** `SupabaseAdapter` scopes `app_states` reads and compare-and-swap updates to `SUPABASE_RESTAURANT_ID`; the normalized relational tables remain a target schema and are not exercised by normal application writes.
+- **Live RLS and tenant isolation are unproven — BLOCKED.** Automated checks assert the lock-down migration contract and tenant scoping in the adapter. A two-restaurant test against authorised Supabase staging is still required.
 - **Local JSON adapter is single-process.** `LocalDemoAdapter` serializes writes with an in-process promise queue. It is not safe for multiple Node instances or serverless deployment.
 - **E2E is non-hermetic.** `tests/e2e/dineloop.spec.mjs` mutates the business type, fulfilment modes, orders and feedback; `afterAll` sends `RESET`. A failed run can leave state behind, so order numbers and prior feedback differ between runs.
-- **`app_states` is one JSONB blob per restaurant.** Concurrent writers are only protected by version checks; there is no row-level relational concurrency model in the running adapter.
+- **`app_states` is one JSONB blob per restaurant.** Concurrent writes use version-checked compare-and-swap, retry conflicts up to five times with jitter, and return 409 after exhaustion. This has deterministic unit/mock coverage but has not been load-tested against Supabase.
+- **One server instance is configured for one restaurant.** The adapter is tenant-scoped and staff sessions must match that configured restaurant. There is no multi-tenant onboarding or dynamic tenant routing in one app instance.
 
 ## 2. Payments and refunds
 
@@ -66,7 +67,7 @@ This document records what is **not** production-ready, what could not be verifi
 
 ## 7. Kitchen, tracking and refresh
 
-- **Refresh is polling by default.** The new `RefreshStrategy` abstraction supports realtime Supabase channels, but the verified configuration is a 1.8 s poll. When Supabase realtime is unavailable (or `app_states` is not in the publication), polling is the fallback.
+- **Refresh uses polling.** Browser code does not subscribe to `app_states` through Realtime; this avoids exposing raw snapshot changes to browser roles. The polling interval is 1.8 seconds.
 - **Polling pauses while the tab is hidden.** This reduces load; a background tab catches up on the next visible tick.
 - **No offline queue.** If the network drops, mutations fail with an error toast and must be retried manually.
 - **Kitchen board is not a full KDS.** There are filters, ages, overdue flags, sounds and request badges, but no station routing, prep-time scheduling, ticket printing or bump-bar hardware integration.

@@ -1,13 +1,15 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 const PORT = 3100;
 const BASE = `http://127.0.0.1:${PORT}`;
 let server;
+let postgrestServer;
 let serverLog = '';
 
 async function api(method, pathname, body, authOrHeaders) {
@@ -285,8 +287,15 @@ before(async () => {
   assert.equal(reset.status, 200, `reset failed: ${JSON.stringify(reset.data)}`);
 });
 
-after(() => {
-  if (server && !server.killed) server.kill();
+after(async () => {
+  if (server && server.exitCode === null && server.signalCode === null) {
+    const stopped = new Promise((resolve) => server.once('exit', resolve));
+    server.kill();
+    await stopped;
+  }
+  if (postgrestServer?.listening) {
+    await new Promise((resolve) => postgrestServer.close(resolve));
+  }
 });
 
 let placedOrderId;
@@ -2529,4 +2538,179 @@ test('refund endpoint rejects unauthorized staff, unknown intents and unsettled 
   assert.equal(unsettled.status, 409);
   assert.equal(unsettled.data.error.code, 'CONFLICT');
   await resetState();
+});
+
+test('SupabaseAdapter uses the service role and persists its JSONB snapshot', async () => {
+  const snapshotA = await state('manager');
+  if (server && server.exitCode === null && server.signalCode === null) {
+    const stopped = new Promise((resolve) => server.once('exit', resolve));
+    server.kill();
+    await stopped;
+  }
+
+  const rows = new Map();
+  const apiKeys = [];
+  const tenantFilters = [];
+  const serviceRoleKey = 'test-service-role-key';
+  postgrestServer = createServer((request, response) => {
+    apiKeys.push(request.headers.apikey);
+    if (request.headers.apikey !== serviceRoleKey) {
+      response.writeHead(401, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ message: 'service role required' }));
+      return;
+    }
+
+    const url = new URL(request.url, 'http://127.0.0.1');
+    const restaurantId = (url.searchParams.get('restaurant_id') ?? '').replace(/^eq\./, '');
+    if (restaurantId) tenantFilters.push(restaurantId);
+    if (url.pathname !== '/rest/v1/app_states') {
+      response.writeHead(404);
+      response.end();
+      return;
+    }
+
+    let body = '';
+    request.on('data', (chunk) => { body += chunk; });
+    request.on('end', () => {
+      const row = rows.get(restaurantId);
+      const send = (status, data) => {
+        response.writeHead(status, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify(data));
+      };
+
+      if (request.method === 'GET') {
+        if (!row) return send(200, []);
+        const selected = (url.searchParams.get('select') ?? '').split(',').map((field) => field.trim());
+        return send(200, [Object.fromEntries(selected.map((field) => [field, row[field]]))]);
+      }
+
+      if (request.method === 'POST') {
+        const inserted = JSON.parse(body);
+        rows.set(inserted.restaurant_id, inserted);
+        return send(201, []);
+      }
+
+      if (request.method === 'PATCH') {
+        const expectedVersion = Number((url.searchParams.get('version') ?? '').replace(/^eq\./, ''));
+        if (!row || row.version !== expectedVersion) return send(200, []);
+        const update = JSON.parse(body);
+        Object.assign(row, update);
+        return send(200, [{ version: row.version }]);
+      }
+
+      return send(405, { message: 'method not allowed' });
+    });
+  });
+  await new Promise((resolve) => postgrestServer.listen(0, '127.0.0.1', resolve));
+  const address = postgrestServer.address();
+  assert.ok(address && typeof address === 'object');
+  const tenantBId = 'restaurant-b';
+  const snapshotB = structuredClone(snapshotA);
+  const replaceRestaurantIds = (value) => {
+    if (Array.isArray(value)) return value.map(replaceRestaurantIds);
+    if (!value || typeof value !== 'object') return value;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, child]) => [
+        key,
+        key === 'restaurantId' ? tenantBId : replaceRestaurantIds(child),
+      ]),
+    );
+  };
+  const tenantBSnapshot = replaceRestaurantIds(snapshotB);
+  tenantBSnapshot.restaurant.id = tenantBId;
+  tenantBSnapshot.adapter = 'supabase';
+  for (const table of tenantBSnapshot.tables) table.qrToken = randomBytes(32).toString('base64url');
+  rows.set(tenantBId, {
+    restaurant_id: tenantBId,
+    data: tenantBSnapshot,
+    version: tenantBSnapshot.version,
+    updated_at: tenantBSnapshot.generatedAt,
+  });
+  const tenantBTable = tenantBSnapshot.tables.find((table) => table.tableNumber === 7);
+  assert.ok(tenantBTable);
+
+  serverLog = '';
+  const nextBin = path.join(process.cwd(), 'node_modules', 'next', 'dist', 'bin', 'next');
+  server = spawn(process.execPath, [nextBin, 'dev', '-p', String(PORT)], {
+    cwd: process.cwd(),
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      NEXT_TELEMETRY_DISABLED: '1',
+      TF_DEMO_AUTH: 'off',
+      DATA_ADAPTER: 'supabase',
+      NEXT_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${address.port}`,
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: 'test-anon-key-must-not-be-used',
+      SUPABASE_SERVICE_ROLE_KEY: serviceRoleKey,
+    },
+  });
+  server.stdout.on('data', (chunk) => { serverLog += chunk.toString(); });
+  server.stderr.on('data', (chunk) => { serverLog += chunk.toString(); });
+
+  await waitForServer();
+  const snapshot = await state('manager');
+  assert.equal(snapshot.adapter, 'supabase');
+  assert.equal(snapshot.restaurant.id, 'rest_olive_kitchen');
+  assert.ok(snapshot.tables.length > 0);
+
+  const updated = await mutateAs('manager', {
+    type: 'SET_DELAY',
+    orderId: 'order_103',
+    delayed: true,
+  });
+  assert.equal(updated.status, 200, JSON.stringify(updated.data));
+  assert.equal(updated.data.adapter, 'supabase');
+  const persisted = rows.get('rest_olive_kitchen');
+  assert.ok(persisted);
+  assert.equal(persisted.data.restaurant.id, 'rest_olive_kitchen');
+  assert.ok(persisted.version > snapshot.version);
+  assert.ok(apiKeys.length > 0);
+  assert.ok(apiKeys.every((key) => key === serviceRoleKey), 'Supabase requests must use only the service-role key');
+  assert.deepEqual(new Set(tenantFilters), new Set(['rest_olive_kitchen']));
+
+  const crossTenantRead = await api(
+    'GET',
+    `/api/state?table=7&k=${encodeURIComponent(tenantBTable.qrToken)}`,
+  );
+  assert.equal(crossTenantRead.status, 200);
+  assert.equal(crossTenantRead.data.tables.length, 0, 'restaurant A must not return restaurant B table data');
+
+  const stopped = new Promise((resolve) => server.once('exit', resolve));
+  server.kill();
+  await stopped;
+  serverLog = '';
+  server = spawn(process.execPath, [nextBin, 'dev', '-p', String(PORT)], {
+    cwd: process.cwd(),
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      NEXT_TELEMETRY_DISABLED: '1',
+      TF_DEMO_AUTH: 'off',
+      DATA_ADAPTER: 'supabase',
+      NEXT_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${address.port}`,
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: 'test-anon-key-must-not-be-used',
+      SUPABASE_SERVICE_ROLE_KEY: serviceRoleKey,
+      SUPABASE_RESTAURANT_ID: tenantBId,
+    },
+  });
+  server.stdout.on('data', (chunk) => { serverLog += chunk.toString(); });
+  server.stderr.on('data', (chunk) => { serverLog += chunk.toString(); });
+  await waitForServer();
+  const tenantBRead = await api(
+    'GET',
+    `/api/state?table=7&k=${encodeURIComponent(tenantBTable.qrToken)}`,
+  );
+  assert.equal(tenantBRead.status, 200, JSON.stringify(tenantBRead.data));
+  assert.deepEqual(tenantBRead.data.tables.map((table) => table.tableNumber), [7]);
+  const tenantAVersion = rows.get('rest_olive_kitchen').version;
+  const tenantBOrder = await api('POST', '/api/mutations', {
+    type: 'PLACE_ORDER',
+    tableNumber: 7,
+    tableToken: tenantBTable.qrToken,
+    lines: [{ key: 'tenant-b-order', menuItemId: 'item_brownie', quantity: 1, options: [], notes: '' }],
+  });
+  assert.equal(tenantBOrder.status, 200, JSON.stringify(tenantBOrder.data));
+  assert.ok(rows.get(tenantBId).version > tenantBSnapshot.version);
+  assert.equal(rows.get('rest_olive_kitchen').version, tenantAVersion, 'restaurant B writes must not modify A');
+  assert.deepEqual(new Set(tenantFilters), new Set(['rest_olive_kitchen', tenantBId]));
 });

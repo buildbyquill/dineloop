@@ -1,15 +1,12 @@
 'use client';
 
-import { createClient } from '@supabase/supabase-js';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import {
   createPollingRefreshStrategy,
-  createSubscriptionRefreshStrategy,
   type RefreshStrategy,
 } from '@/lib/client/refresh-strategy';
 import type { Mutation } from '@/lib/domain/reducer';
-import { DEMO_RESTAURANT_ID } from '@/lib/domain/seed';
 import type { Role, Snapshot, StaffRole } from '@/lib/domain/types';
 
 type MutateResult = { ok: boolean; error?: string; snapshot?: Snapshot };
@@ -182,27 +179,7 @@ export function SnapshotProvider({ children }: { children: React.ReactNode }) {
     }
   }, [brand]);
 
-  const refreshStrategy = useMemo<RefreshStrategy>(() => {
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-    if (!url || !key) return createPollingRefreshStrategy();
-
-    return createSubscriptionRefreshStrategy('realtime', (onChange) => {
-      const client = createClient(url, key, { auth: { persistSession: false } });
-      const channel = client
-        .channel(`tableflow-${DEMO_RESTAURANT_ID}`)
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'app_states', filter: `restaurant_id=eq.${DEMO_RESTAURANT_ID}` },
-          onChange,
-        )
-        .subscribe();
-      return () => {
-        void client.removeChannel(channel);
-      };
-    });
-  }, []);
+  const refreshStrategy = useMemo<RefreshStrategy>(() => createPollingRefreshStrategy(), []);
 
   useEffect(() => refreshStrategy.start(() => void refresh()), [refreshStrategy, refresh]);
 

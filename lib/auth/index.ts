@@ -1,4 +1,4 @@
-import { getAdapter } from '@/lib/data';
+import { getAdapter, getDataRestaurantId } from '@/lib/data';
 import { DomainError } from '@/lib/domain/rules';
 import type { StaffRole } from '@/lib/domain/types';
 import { findAccountById } from './accounts';
@@ -9,7 +9,8 @@ export type { StaffSession } from './session';
 /** Resolves the verified staff session for a request, or null for guests. */
 export async function getStaffSession(request: Request): Promise<StaffSession | null> {
   try {
-    return await resolveSession(request, findAccountById);
+    const session = await resolveSession(request, findAccountById);
+    return session?.restaurantId === getDataRestaurantId() ? session : null;
   } catch (error) {
     if (error instanceof DomainError) throw error;
     console.warn('[tableflow] session resolution failed', error);

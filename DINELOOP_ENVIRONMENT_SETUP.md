@@ -21,7 +21,7 @@ This document describes how the project was actually run and verified in this en
 | Local staff identity | `data/staff-accounts.json` |
 | Local sessions | `data/auth-sessions.json` |
 
-The repository has no `.env` file. With no Supabase or Razorpay variables set, the app automatically falls back to the local JSON adapter and local signed payment simulator. This is the configuration all automated tests used.
+The repository has no configured Supabase project or credentials. In development, the default is the local JSON adapter and local signed payment simulator. Automated tests use `LocalDemoAdapter`, except the mocked PostgREST contract tests noted in the verification report.
 
 ---
 
@@ -55,15 +55,16 @@ These are demo credentials. Replace them before any shared or pilot deployment.
 
 Copy `.env.example` to `.env` only when you need a non-default configuration. **Never commit `.env` and never paste secrets into a chat or issue.**
 
-### 3.1 Persistence (optional)
+### 3.1 Persistence
 
 | Variable | Purpose | Default when unset |
 |---|---|---|
-| `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL | Local JSON adapter |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Browser/anon key | Local JSON adapter |
-| `SUPABASE_SERVICE_ROLE_KEY` | Server-side writes; preferred for the prototype adapter | Local JSON adapter |
+| `DATA_ADAPTER` | `local` or `supabase` | `local` in development; `supabase` in production |
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL used by the server adapter | Required for `supabase` |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server-only access to `app_states` | Required for `supabase`; never expose to browser code |
+| `SUPABASE_RESTAURANT_ID` | Tenant row selected by the adapter | `rest_olive_kitchen` |
 
-The runtime adapter stores the full restaurant snapshot as JSONB in `app_states` with optimistic version locking. The normalized tables in `supabase/migrations/*.sql` are a target schema, not the current read/write path.
+Set `DATA_ADAPTER=supabase` explicitly for production. The application refuses to use the anon key for server persistence and does not fall back to local storage if Supabase configuration or the connection is invalid. The runtime stores one JSONB snapshot per restaurant in `app_states`; normalized tables in the migrations remain a target schema, not the current read/write path. A restaurant ID other than the demo default must already have a provisioned `app_states` row and matching staff accounts.
 
 ### 3.2 Authentication
 
@@ -106,14 +107,15 @@ Migrations live in `supabase/migrations/`:
 
 | File | Contents | Applied? |
 |---|---|---|
-| `0001_initial.sql` | Core restaurant/table/menu/order schema | **No** |
-| `0002_lock_down_app_states.sql` | Locks down snapshot access | **No** |
-| `0003_served_response.sql` | Served/received lifecycle columns | **No** |
-| `0004_integrated_lifecycle.sql` | Fulfilment, guest tokens, cash, intents, loyalty, notifications | **No** |
-| `0005_mvp_fulfilment_and_loyalty_orders.sql` | MVP fulfilment/loyalty order extensions | **No** |
-| `0006_recommendations_and_refunds.sql` | Pairings, recommendation telemetry, refund ledger (Phase 5/7) | **No** |
+| `0001_initial.sql` | Core restaurant/table/menu/order schema | **Unverified** |
+| `0002_lock_down_app_states.sql` | Locks down snapshot access | **Unverified** |
+| `0003_served_response.sql` | Served/received lifecycle columns | **Unverified** |
+| `0004_integrated_lifecycle.sql` | Fulfilment, guest tokens, cash, intents, loyalty, notifications | **Unverified** |
+| `0005_mvp_fulfilment_and_loyalty_orders.sql` | MVP fulfilment/loyalty order extensions | **Unverified** |
+| `0006_recommendations_and_refunds.sql` | Pairings, recommendation telemetry, refund ledger (Phase 5/7) | **Unverified** |
+| `0007_table_qr_tokens.sql` | Per-table QR access tokens | **Unverified** |
 
-None of these has been applied to a live database in this environment. `supabase/config.toml` does not exist and no staging credentials were supplied. Applying migrations is **BLOCKED** until a project is provided.
+Migration status could not be queried: `supabase/config.toml` and authorised staging credentials were not supplied. Applying pending migrations and verifying live RLS are **BLOCKED** until the project owner provides access.
 
 ---
 

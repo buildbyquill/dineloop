@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { DEMO_RESTAURANT_ID } from '@/lib/domain/seed';
+import { getConfiguredRestaurantId } from '@/lib/data/configuration';
 import type { StaffRole } from '@/lib/domain/types';
 import { hashPassword, verifyPassword } from './password';
 
@@ -48,7 +49,7 @@ function seedAccounts(): StaffAccount[] {
     username: definition.username,
     name: definition.name,
     role: definition.role,
-    restaurantId: DEMO_RESTAURANT_ID,
+    restaurantId: getConfiguredRestaurantId(process.env, DEMO_RESTAURANT_ID),
     accountStatus: 'active',
     passwordHash: hashPassword(DEFAULT_PASSWORDS[definition.role]),
     createdAt: now,

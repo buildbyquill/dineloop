@@ -8,7 +8,7 @@ TableFlow is a single Next.js application with role-based route groups and one s
 Browser (Customer / Admin / Kitchen / Waiter)
         │
         ├── Server Components: initial snapshot, tenant config
-        ├── Client Components: interactions + subscription
+        ├── Client Components: interactions + polling refresh
         │
         ▼
 Next.js Route Handlers (/api)
@@ -17,11 +17,11 @@ Next.js Route Handlers (/api)
         │
         ▼
 DataAdapter interface
-        ├── SupabaseAdapter  (Postgres + Realtime + Storage + Auth)  [when env configured]
-        └── LocalDemoAdapter (server-side demo-store.json + polling) [fallback]
+        ├── SupabaseAdapter  (server-only service role + JSONB app_states) [when configured]
+        └── LocalDemoAdapter (server-side demo-store.json + polling) [development/tests]
 ```
 
-**No cross-device realtime is claimed in fallback mode.** The fallback is a development/demo continuity mechanism only. Supabase Realtime provides multi-device updates when configured.
+Browser clients do not access or subscribe to `app_states` directly. Both adapters use the same API routes and clients refresh by polling.
 
 ## 2. Technology decisions
 
@@ -32,7 +32,7 @@ DataAdapter interface
 | Icons | Lucide | Requested stack; matches design system |
 | Charts | Recharts | Requested stack |
 | QR | `qrcode` library | Generate table QR codes as data URLs / downloadable PNG |
-| Backend | Supabase Postgres, Auth, Storage, Realtime | Requested stack; tenant isolation via RLS |
+| Backend | Supabase Postgres JSONB snapshot | Server-only service-role access; tenant scope is a configured restaurant ID |
 | Demo fallback | Server-side JSON store + polling | No Supabase credentials available; clean adapter boundary |
 | Payments | Simulated only | MVP requirement; no gateway integration |
 | Tests | Node test runner / Playwright where available | Verify workflow without heavy tooling |
@@ -104,16 +104,12 @@ Domain errors are typed (`DomainError`, `InvalidTransition`, `ValidationError`, 
 
 ```ts
 interface DataAdapter {
-  getSnapshot(restaurantId: string): Promise<Snapshot>;
-  subscribe(restaurantId: string, cb: (s: Snapshot) => void): () => void;
-  createOrder(input: CreateOrderInput): Promise<Order>;
-  transitionOrder(id: string, action: OrderAction, role: Role): Promise<Order>;
-  recordPayment(input: PaymentInput): Promise<Payment>;
-  // ...menu, table, assistance, feedback, reset
+  getSnapshot(): Promise<Snapshot>;
+  apply(mutation: Mutation): Promise<Snapshot>;
 }
 ```
 
-Supabase adapter uses scoped queries and `postgres_changes` subscriptions on `restaurant_id`. Local adapter reads/writes `data/demo-store.json` and notifies via an in-process emitter; clients poll `/api/state` for updates.
+The Supabase adapter stores one JSONB snapshot per tenant and scopes every `app_states` operation by the configured `SUPABASE_RESTAURANT_ID`. Writes use a version compare-and-swap with up to five retries. It requires `SUPABASE_SERVICE_ROLE_KEY`, fails closed on connection/configuration errors, and never uses an anon key as a server credential. Migration `0002_lock_down_app_states.sql` reserves the table for server-side access and removes it from Realtime. The local adapter reads/writes `data/demo-store.json`; clients poll `/api/state` for updates.
 
 ## 5. Shared data flow
 
@@ -166,7 +162,7 @@ Supabase adapter uses scoped queries and `postgres_changes` subscriptions on `re
 | Supabase env vars absent | Server-side JSON demo store + polling | "Demo environment — local data (no cross-device sync)" |
 | Reset action | Seeds the selected adapter | "Demo data restored" |
 
-Environment variables: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (server-only, optional), `NEXT_PUBLIC_DEMO_MODE`.
+Environment variables: `DATA_ADAPTER`, `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (server-only), `SUPABASE_RESTAURANT_ID`, `NEXT_PUBLIC_DEMO_MODE`.
 
 ## 11. Security considerations for this phase
 
