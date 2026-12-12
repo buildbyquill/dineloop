@@ -40,7 +40,7 @@ export default function DemoEntryPage() {
   const [resetBusy, setResetBusy] = useState(false);
   const menuHref = snapshot
     ? snapshot.restaurant.fulfilmentModes.includes('table')
-      ? `/menu/${snapshot.restaurant.slug}?table=${tableNumber}`
+      ? `/menu/${snapshot.restaurant.slug}?table=${tableNumber}${snapshot.tables.find((table) => table.tableNumber === tableNumber)?.qrToken ? `&k=${encodeURIComponent(snapshot.tables.find((table) => table.tableNumber === tableNumber)!.qrToken)}` : ''}`
       : `/menu/${snapshot.restaurant.slug}?mode=${snapshot.restaurant.fulfilmentModes[0] ?? 'counter'}`
     : '/menu/olive-kitchen?table=7';
 

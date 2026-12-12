@@ -5,7 +5,7 @@ import { orderBill, sessionBill } from '@/lib/domain/rules';
 import { buildInvoice } from '@/lib/invoices/invoice';
 import { buildInvoicePdf } from '@/lib/invoices/pdf';
 import { errorResponse } from '@/lib/server/respond';
-import { assertGuestPaymentTargetScope, customerScopeFromRequest } from '@/lib/server/scope';
+import { assertGuestPaymentTargetScope, assertTableQrScope, customerScopeFromRequest } from '@/lib/server/scope';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,6 +30,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     }
 
     if (!staff) {
+      if (order.tableId) assertTableQrScope(request, snapshot, order.tableId);
       assertGuestPaymentTargetScope(
         order.sessionId ? { sessionId: order.sessionId } : { orderId: order.id },
         snapshot,

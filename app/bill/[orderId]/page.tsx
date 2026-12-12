@@ -106,7 +106,12 @@ function BillContent() {
     if (!order) return;
     try {
       const headers = guestToken ? { 'x-guest-token': guestToken } : undefined;
-      const endpoint = order.sessionId ? `/api/sessions/${order.sessionId}/bill` : `/api/orders/${order.id}/bill`;
+      const tableNumber = search.get('table') ?? '';
+      const tableToken = search.get('k') ?? '';
+      const qrQuery = tableNumber && tableToken
+        ? `?table=${encodeURIComponent(tableNumber)}&k=${encodeURIComponent(tableToken)}`
+        : '';
+      const endpoint = order.sessionId ? `/api/sessions/${order.sessionId}/bill${qrQuery}` : `/api/orders/${order.id}/bill${qrQuery}`;
       const res = await fetch(endpoint, { cache: 'no-store', headers });
       if (res.ok) {
         const data = (await res.json()) as SessionBill;
@@ -115,7 +120,7 @@ function BillContent() {
           setIntentId(data.latestIntent.id);
         }
       }
-      const invoiceRes = await fetch(`/api/orders/${order.id}/invoice?format=json`, { cache: 'no-store', headers });
+      const invoiceRes = await fetch(`/api/orders/${order.id}/invoice?format=json${qrQuery ? `&${qrQuery.slice(1)}` : ''}`, { cache: 'no-store', headers });
       if (invoiceRes.ok) {
         const invoiceData = (await invoiceRes.json()) as InvoicePreview;
         setInvoice(invoiceData);
@@ -123,7 +128,7 @@ function BillContent() {
     } catch {
       // snapshot totals remain the fallback
     }
-  }, [order, guestToken]);
+  }, [order, guestToken, search]);
 
   useEffect(() => { void loadBill(); }, [loadBill]);
 
@@ -146,7 +151,11 @@ function BillContent() {
 
   const table = order.tableId ? snapshot.tables.find((entry) => entry.id === order.tableId) : null;
   const tableQuery = search.get('table') ?? (table ? String(table.tableNumber) : '');
-  const backSuffix = tableQuery ? `?table=${tableQuery}` : `?mode=${order.fulfilmentMode ?? 'counter'}`;
+  const tableTokenQuery = search.get('k') ? `&k=${encodeURIComponent(search.get('k')!)}` : '';
+  const backSuffix = tableQuery ? `?table=${tableQuery}${tableTokenQuery}` : `?mode=${order.fulfilmentMode ?? 'counter'}`;
+  const invoiceQuery = tableQuery && search.get('k')
+    ? `?table=${encodeURIComponent(tableQuery)}&k=${encodeURIComponent(search.get('k')!)}`
+    : '';
   const sessionOrders = order.sessionId
     ? snapshot.orders.filter((o) => o.sessionId === order.sessionId && o.status !== 'cancelled')
     : [order];
@@ -498,7 +507,7 @@ function BillContent() {
                   <Printer size={14} /> Print receipt
                 </Button>
                 <Button className="no-print" size="sm" variant="secondary" asChild>
-                  <a href={`/api/orders/${order.id}/invoice`} target="_blank" rel="noreferrer">
+                  <a href={`/api/orders/${order.id}/invoice${invoiceQuery}`} target="_blank" rel="noreferrer">
                     <FileText size={14} /> PDF invoice
                   </a>
                 </Button>
@@ -742,7 +751,7 @@ function BillContent() {
         )}
 
         <div className="no-print mt-6 flex flex-wrap gap-3">
-          <Button asChild variant="secondary"><a href={`/api/orders/${order.id}/invoice`} target="_blank" rel="noreferrer"><Download size={15} /> Download PDF invoice</a></Button>
+          <Button asChild variant="secondary"><a href={`/api/orders/${order.id}/invoice${invoiceQuery}`} target="_blank" rel="noreferrer"><Download size={15} /> Download PDF invoice</a></Button>
           <Button asChild variant="secondary"><Link href={`/feedback/${order.id}${backSuffix}`}><Star size={15} /> Leave feedback</Link></Button>
           <Button asChild variant="ghost"><Link href={`/orders/${order.id}${backSuffix}`}>Back to tracking</Link></Button>
           <Button asChild variant="ghost"><Link href={`/menu/${snapshot.restaurant.slug}${backSuffix}`}><ExternalLink size={15} /> Order more</Link></Button>

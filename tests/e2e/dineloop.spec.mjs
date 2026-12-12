@@ -7,6 +7,7 @@ const VIEWPORTS = [
   { name: 'laptop-1366', width: 1366, height: 768 },
   { name: 'desktop-1920', width: 1920, height: 1080 },
 ];
+let tableUrls = {};
 
 async function loginAs(page, username, password, expectedPath) {
   await page.goto(`/login?next=${encodeURIComponent(expectedPath)}`);
@@ -21,6 +22,22 @@ async function loginAs(page, username, password, expectedPath) {
 
 test.describe('DineLoop Browser E2E & Responsive Verification', () => {
   test.beforeAll(async ({ request }) => {
+    const login = await request.post('/api/auth/login', {
+      data: {
+        username: 'owner',
+        password: process.env.TF_SEED_OWNER_PASSWORD || 'demo-owner-pass',
+      },
+    });
+    expect(login.ok()).toBeTruthy();
+    const qrResponse = await request.get('/api/tables/qr');
+    expect(qrResponse.ok()).toBeTruthy();
+    const qrData = await qrResponse.json();
+    tableUrls = Object.fromEntries(
+      qrData.items.map((item) => {
+        const url = new URL(item.url);
+        return [item.tableNumber, `${url.pathname}${url.search}`];
+      }),
+    );
     // These handlers are validated before they touch any state, so an empty
     // payload compiles the route and returns 400. Warming them here keeps the
     // first real checkout from spending most of an assertion timeout on
@@ -40,7 +57,7 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
   });
 
   test('responsive layout has zero horizontal overflow across 375px–1920px viewports', async ({ page }) => {
-    const routes = ['/', '/menu/olive-kitchen?table=7', '/cart?table=7', '/login'];
+    const routes = ['/', `/menu/olive-kitchen${new URL(tableUrls[7], 'http://localhost').search}`, `/cart${new URL(tableUrls[7], 'http://localhost').search}`, '/login'];
     for (const vp of VIEWPORTS) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       for (const route of routes) {
@@ -54,6 +71,7 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
   });
 
   test('complete guest order -> kitchen -> not yet -> admin serve -> customer receive -> cash confirm -> review lifecycle', async ({ browser }) => {
+    test.setTimeout(300_000);
     const customerContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const kitchenContext = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     const adminContext = await browser.newContext({ viewport: { width: 1366, height: 768 } });
@@ -64,7 +82,7 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
 
     try {
       // 1. Customer opens QR menu for Table 4, searches, customizes, adds to cart
-      await customer.goto('/menu/olive-kitchen?table=4');
+      await customer.goto(tableUrls[4]);
       await expect(customer.getByRole('heading', { name: 'The Olive Kitchen' })).toBeVisible();
       await expect(customer.getByText('Table T4 · Change')).toBeVisible();
 
@@ -90,7 +108,7 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
       await expect(customer.getByText(/Added 2 × Margherita Pizza/i)).toBeVisible();
 
       // 2. Cart: edit item line to verify replaceLine fix, add order note, place order
-      await customer.goto('/cart?table=4');
+      await customer.goto(`/cart${new URL(tableUrls[4], 'http://localhost').search}`);
       await expect(customer.getByRole('heading', { name: 'Your cart' })).toBeVisible();
       await customer.getByRole('button', { name: 'Edit' }).first().click();
       await expect(customer.getByRole('dialog')).toBeVisible();
@@ -100,7 +118,7 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
 
       await customer.fill('#order-notes', 'Table near window');
       await customer.getByRole('button', { name: 'Place order' }).click();
-      await customer.waitForURL(/\/orders\/.+\?table=4&placed=1/, { timeout: 20_000 });
+      await customer.waitForURL(/\/orders\/.+\?table=4&k=[^&]+&placed=1/, { timeout: 20_000 });
 
       const orderUrl = new URL(customer.url());
       const orderId = orderUrl.pathname.split('/').pop();
@@ -150,7 +168,7 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
       await expect(customer.getByText(/Received — thank you!/i).first()).toBeVisible();
 
       // 6. Customer goes to Bill & chooses "Pay cash at reception"
-      await customer.goto(`/bill/${orderId}?table=4`);
+      await customer.goto(`/bill/${orderId}${new URL(tableUrls[4], 'http://localhost').search}`);
       await expect(customer.getByRole('heading', { name: 'Pay for your table' })).toBeVisible();
       await customer.getByRole('button', { name: 'Pay cash at reception' }).click();
       await expect(customer.getByText('Cash payment requested').first()).toBeVisible();

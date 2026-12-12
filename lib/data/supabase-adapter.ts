@@ -3,7 +3,7 @@ import { reduceMutation, type Mutation } from '@/lib/domain/reducer';
 import { DomainError } from '@/lib/domain/rules';
 import { createSeedSnapshot, DEMO_RESTAURANT_ID } from '@/lib/domain/seed';
 import type { Snapshot } from '@/lib/domain/types';
-import { liveSnapshot, type DataAdapter } from './adapter';
+import { liveSnapshot, migrateSnapshotQrTokens, type DataAdapter } from './adapter';
 
 /**
  * Prototype bridge: a restaurant's full snapshot is stored as JSONB in
@@ -62,8 +62,26 @@ export class SupabaseAdapter implements DataAdapter {
     }
     const raw = data.data as Snapshot;
     const version = typeof data.version === 'number' ? data.version : raw.version;
+    const migrated = migrateSnapshotQrTokens(raw);
+    if (migrated.changed) {
+      const migratedSnapshot = { ...migrated.snapshot, version: version + 1, adapter: 'supabase' as const };
+      const { data: updated, error: updateError } = await this.client
+        .from('app_states')
+        .update({
+          data: migratedSnapshot,
+          version: migratedSnapshot.version,
+          updated_at: migratedSnapshot.generatedAt,
+        })
+        .eq('restaurant_id', DEMO_RESTAURANT_ID)
+        .eq('version', version)
+        .select('version')
+        .maybeSingle();
+      if (updateError) throw updateError;
+      if (!updated) return this.readRow();
+      return { snapshot: liveSnapshot(migratedSnapshot), version: migratedSnapshot.version };
+    }
     return {
-      snapshot: liveSnapshot({ ...raw, version, adapter: 'supabase' }),
+      snapshot: liveSnapshot({ ...migrated.snapshot, version, adapter: 'supabase' }),
       version,
     };
   }

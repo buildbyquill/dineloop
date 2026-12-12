@@ -67,8 +67,24 @@ async function state(role = 'manager') {
   return response.data;
 }
 
+async function qrTokenFor(tableNumber) {
+  const snapshot = await state();
+  const table = snapshot.tables.find((entry) => entry.tableNumber === tableNumber);
+  assert.ok(table?.qrToken, `table ${tableNumber} has no QR token`);
+  return table.qrToken;
+}
+
+async function withTableToken(query) {
+  const url = new URL(query || '/', BASE);
+  const tableNumber = Number(url.searchParams.get('table'));
+  if (Number.isInteger(tableNumber) && tableNumber > 0 && !url.searchParams.has('k')) {
+    url.searchParams.set('k', await qrTokenFor(tableNumber));
+  }
+  return `${url.pathname}${url.search}`;
+}
+
 async function guestState(query = '') {
-  const response = await api('GET', `/api/state${query}`);
+  const response = await api('GET', `/api/state${await withTableToken(query)}`);
   assert.equal(response.status, 200, `guest state failed: ${JSON.stringify(response.data)}`);
   return response.data;
 }
@@ -88,6 +104,20 @@ async function mutate(payload, headers = {}) {
   }
   const rest = { ...(payload ?? {}) };
   delete rest.role;
+  if (!rest.tableToken) {
+    const snapshot = await state();
+    const table =
+      Number.isInteger(rest.tableNumber)
+        ? snapshot.tables.find((entry) => entry.tableNumber === rest.tableNumber)
+        : rest.tableId
+          ? snapshot.tables.find((entry) => entry.id === rest.tableId)
+          : rest.orderId
+            ? snapshot.tables.find((entry) => entry.id === snapshot.orders.find((order) => order.id === rest.orderId)?.tableId)
+            : rest.sessionId
+              ? snapshot.tables.find((entry) => entry.id === snapshot.sessions.find((session) => session.id === rest.sessionId)?.tableId)
+              : null;
+    if (table) rest.tableToken = table.qrToken;
+  }
   const guestToken = headers['x-guest-token'] ?? payload?.guestToken;
   return api(
     'POST',
@@ -95,6 +125,22 @@ async function mutate(payload, headers = {}) {
     rest,
     guestToken ? { 'x-guest-token': guestToken, ...headers } : headers,
   );
+}
+
+async function sessionBillUrl(sessionId) {
+  const snapshot = await state();
+  const session = snapshot.sessions.find((entry) => entry.id === sessionId);
+  const table = snapshot.tables.find((entry) => entry.id === session?.tableId);
+  assert.ok(table, `session ${sessionId} has no table`);
+  return `/api/sessions/${sessionId}/bill?table=${table.tableNumber}&k=${encodeURIComponent(table.qrToken)}`;
+}
+
+async function orderQrQuery(order) {
+  if (!order.tableId) return '';
+  const snapshot = await state();
+  const table = snapshot.tables.find((entry) => entry.id === order.tableId);
+  assert.ok(table, `order ${order.id} has no table`);
+  return `?table=${table.tableNumber}&k=${encodeURIComponent(table.qrToken)}`;
 }
 
 async function mutateAs(role, payload) {
@@ -253,6 +299,8 @@ test('seed snapshot contains The Olive Kitchen with tenant fields on owned entit
   assert.equal(snapshot.menuItems.length, 12);
   assert.equal(snapshot.orders.length, 4);
   assert.ok(snapshot.tables.every((table) => table.restaurantId === snapshot.restaurant.id));
+  assert.ok(snapshot.tables.every((table) => /^[A-Za-z0-9_-]{43}$/.test(table.qrToken)));
+  assert.equal(new Set(snapshot.tables.map((table) => table.qrToken)).size, snapshot.tables.length);
   assert.ok(snapshot.orders.every((order) => order.restaurantId === snapshot.restaurant.id));
   assert.ok(snapshot.payments.every((payment) => payment.restaurantId === snapshot.restaurant.id));
   assert.ok(snapshot.orders.every((order) => Number.isInteger(order.estimatedMinutes) && order.estimatedMinutes >= 5));
@@ -518,7 +566,7 @@ test('confirming one order does not touch sibling orders and the bill preview ne
     'sibling order must keep its own lifecycle state',
   );
 
-  const beforeBill = await api('GET', `/api/sessions/${first.sessionId}/bill`);
+  const beforeBill = await api('GET', await sessionBillUrl(first.sessionId));
   assert.equal(beforeBill.status, 200, JSON.stringify(beforeBill.data));
   assert.equal(beforeBill.data.orders.length, 2);
   const expectedTotal = beforeBill.data.orders.reduce((sum, entry) => sum + entry.totalPaise, 0);
@@ -548,7 +596,7 @@ test('confirming one order does not touch sibling orders and the bill preview ne
     'repeat request must not duplicate the bill alert',
   );
 
-  const afterBill = await api('GET', `/api/sessions/${first.sessionId}/bill`);
+  const afterBill = await api('GET', await sessionBillUrl(first.sessionId));
   assert.equal(afterBill.status, 200);
   assert.equal(afterBill.data.amountPaise, expectedTotal, 'requesting a bill must not change the amount');
   assert.ok(afterBill.data.orders.every((entry) => entry.paymentStatus !== 'paid'), 'preview must not mark anything paid');
@@ -563,7 +611,7 @@ test('verified sandbox payment settles the session bill exactly once', async () 
   paidOrderId = placedOrderId;
   const snapshot = await state();
   const order = snapshot.orders.find((entry) => entry.id === paidOrderId);
-  const bill = await api('GET', `/api/sessions/${order.sessionId}/bill`);
+  const bill = await api('GET', await sessionBillUrl(order.sessionId));
   assert.equal(bill.status, 200, JSON.stringify(bill.data));
   const expectedAmount = bill.data.amountPaise + 1000;
 
@@ -1247,6 +1295,71 @@ test('menu availability can be paused in bulk, duplicated, and QR links are gene
   assert.equal(qr.data.items.length, 16);
   assert.ok(qr.data.items.every((item) => item.dataUrl.startsWith('data:image/png')));
   assert.ok(qr.data.items.every((item) => item.url.includes(`table=${item.tableNumber}`)));
+  const qrState = await state();
+  assert.ok(qr.data.items.every((item) => new URL(item.url).searchParams.get('k') === qrState.tables.find((table) => table.id === item.tableId).qrToken));
+  const individualQr = await api('GET', '/api/tables/table_7/qr', undefined, await login('manager'));
+  assert.equal(individualQr.status, 200);
+  assert.equal(new URL(individualQr.headers.get('x-menu-url')).searchParams.get('k'), qrState.tables.find((table) => table.id === 'table_7').qrToken);
+  await resetState();
+});
+
+test('table data and table orders require the matching QR token', async () => {
+  await resetState();
+  const snapshot = await state();
+  const tableA = snapshot.tables.find((table) => table.tableNumber === 4);
+  const tableB = snapshot.tables.find((table) => table.tableNumber === 5);
+  const lines = [{ key: 'qr-token-order', menuItemId: 'item_brownie', quantity: 1, options: [], notes: '' }];
+
+  const missing = await api('GET', '/api/state?table=4');
+  assert.equal(missing.status, 200);
+  assert.equal(missing.data.tables.length, 0);
+  assert.equal(missing.data.sessions.length, 0);
+  const wrong = await api('GET', `/api/state?table=4&k=${encodeURIComponent(tableB.qrToken)}`);
+  assert.equal(wrong.status, 200);
+  assert.equal(wrong.data.tables.length, 0);
+  const session = snapshot.sessions.find((entry) => entry.tableId === tableA.id);
+  if (session) {
+    const missingBill = await api('GET', `/api/sessions/${session.id}/bill`);
+    const wrongBill = await api('GET', `/api/sessions/${session.id}/bill?table=4&k=${encodeURIComponent(tableB.qrToken)}`);
+    assert.equal(missingBill.status, 404);
+    assert.equal(wrongBill.status, 404);
+  }
+
+  for (const tableToken of [undefined, tableB.qrToken]) {
+    const body = { type: 'PLACE_ORDER', tableNumber: 4, lines, ...(tableToken ? { tableToken } : {}) };
+    const rejected = await api('POST', '/api/mutations', body);
+    assert.equal(rejected.status, 404);
+    assert.equal(rejected.data.error.code, 'NOT_FOUND');
+  }
+
+  const allowed = await api('GET', `/api/state?table=4&k=${encodeURIComponent(tableA.qrToken)}`);
+  assert.deepEqual(allowed.data.tables.map((table) => table.tableNumber), [4]);
+  assert.ok(!Object.hasOwn(allowed.data.tables[0], 'qrToken') || !allowed.data.tables[0].qrToken);
+  await resetState();
+});
+
+test('a table token cannot read another table and regeneration revokes the previous QR', async () => {
+  await resetState();
+  const before = await state();
+  const tableA = before.tables.find((table) => table.tableNumber === 2);
+  const tableB = before.tables.find((table) => table.tableNumber === 3);
+
+  const crossTable = await api('GET', `/api/state?table=3&k=${encodeURIComponent(tableA.qrToken)}`);
+  assert.equal(crossTable.data.tables.length, 0);
+
+  const regenerated = await mutateAs('manager', {
+    type: 'REGENERATE_TABLE_QR_TOKEN',
+    tableId: tableA.id,
+  });
+  assert.equal(regenerated.status, 200, JSON.stringify(regenerated.data));
+  const currentToken = regenerated.data.tables.find((table) => table.id === tableA.id).qrToken;
+  assert.notEqual(currentToken, tableA.qrToken);
+  const oldQr = await api('GET', `/api/state?table=2&k=${encodeURIComponent(tableA.qrToken)}`);
+  const newQr = await api('GET', `/api/state?table=2&k=${encodeURIComponent(currentToken)}`);
+  const tableBWithOwnToken = await api('GET', `/api/state?table=3&k=${encodeURIComponent(tableB.qrToken)}`);
+  assert.equal(oldQr.data.tables.length, 0);
+  assert.deepEqual(newQr.data.tables.map((table) => table.tableNumber), [2]);
+  assert.deepEqual(tableBWithOwnToken.data.tables.map((table) => table.tableNumber), [3]);
   await resetState();
 });
 
@@ -1271,7 +1384,7 @@ test('delays flag an order without changing its status', async () => {
 test('sandbox payment intent is server-priced and only settles through a verified event', async () => {
   await resetState();
   const order = await placeTestOrder(12);
-  const bill = await api('GET', `/api/sessions/${order.sessionId}/bill`);
+  const bill = await api('GET', await sessionBillUrl(order.sessionId));
   assert.equal(bill.status, 200, JSON.stringify(bill.data));
   assert.equal(bill.data.amountPaise, order.totalPaise);
   assert.equal(bill.data.latestIntent, null);
@@ -1332,7 +1445,7 @@ test('sandbox payment intent is server-priced and only settles through a verifie
 
   const again = await api('POST', '/api/payments/intent', { sessionId: order.sessionId, tipPaise: 0 });
   assert.equal(again.status, 409);
-  const settledBill = await api('GET', `/api/sessions/${order.sessionId}/bill`);
+  const settledBill = await api('GET', await sessionBillUrl(order.sessionId));
   assert.equal(settledBill.data.amountPaise, 0);
   assert.equal(settledBill.data.paidPaise, order.totalPaise + 1000);
   await resetState();
@@ -1572,7 +1685,7 @@ function signTestToken(payload) {
 }
 
 async function scopedState(query = '', guestToken = '') {
-  const response = await fetch(`${BASE}/api/state${query}`, {
+  const response = await fetch(`${BASE}/api/state${await withTableToken(query)}`, {
     headers: guestToken ? { 'x-guest-token': guestToken } : undefined,
   });
   const text = await response.text();
@@ -1861,7 +1974,7 @@ test('multi-order table session aggregates bill cleanly and awards one stamp per
   const order2 = await placeTestOrder(6, token);
   assert.equal(order2.sessionId, order1.sessionId);
 
-  const billRes = await api('GET', `/api/sessions/${order1.sessionId}/bill`);
+  const billRes = await api('GET', await sessionBillUrl(order1.sessionId));
   assert.equal(billRes.status, 200);
   assert.equal(billRes.data.orders.length, 2);
   assert.equal(billRes.data.amountPaise, order1.totalPaise + order2.totalPaise);
@@ -1949,7 +2062,7 @@ test('A & B: loyalty redemption creates an atomic complimentary Kitchen ticket a
   assert.equal(ticket.sessionId, v2.sessionId);
 
   // Session bill must never charge for the complimentary ticket
-  const billRes = await api('GET', `/api/sessions/${v2.sessionId}/bill`);
+  const billRes = await api('GET', await sessionBillUrl(v2.sessionId));
   assert.equal(billRes.status, 200);
   assert.equal(billRes.data.amountPaise, 0);
 
@@ -2121,13 +2234,13 @@ test('E, F, G & H: bakery preorder, multiple independent pickups, payment associ
   assert.ok(!guestViewA.orders.some((o) => o.id === orderB.id));
   assert.equal(guestViewA.orders.find((o) => o.id === orderA.id).customerPhone, undefined);
 
-  const intruderBill = await api('GET', `/api/orders/${orderA.id}/bill`, undefined, { 'x-guest-token': tokenB });
+  const intruderBill = await api('GET', `/api/orders/${orderA.id}/bill${await orderQrQuery(orderA)}`, undefined, { 'x-guest-token': tokenB });
   assert.equal(intruderBill.status, 404);
   const intruderIntent = await api('POST', '/api/payments/intent', { orderId: orderA.id, tipPaise: 0 }, { 'x-guest-token': tokenB });
   assert.equal(intruderIntent.status, 404);
 
   // Order A bill and online payment settlement leave Order B unpaid
-  const billA = await api('GET', `/api/orders/${orderA.id}/bill`, undefined, { 'x-guest-token': tokenA });
+  const billA = await api('GET', `/api/orders/${orderA.id}/bill${await orderQrQuery(orderA)}`, undefined, { 'x-guest-token': tokenA });
   assert.equal(billA.status, 200);
   assert.equal(billA.data.amountPaise, orderA.totalPaise);
 

@@ -3,7 +3,7 @@ import { getAdapter } from '@/lib/data';
 import { getStaffSession } from '@/lib/auth';
 import { sessionBill } from '@/lib/domain/rules';
 import { errorResponse } from '@/lib/server/respond';
-import { assertGuestPaymentTargetScope, customerScopeFromRequest } from '@/lib/server/scope';
+import { assertGuestPaymentTargetScope, assertTableQrScope, customerScopeFromRequest } from '@/lib/server/scope';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,6 +27,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         { status: 404 },
       );
     }
+    if (!staff) assertTableQrScope(request, snapshot, session.tableId);
     const bill = sessionBill(snapshot, id);
     const intents = snapshot.paymentIntents
       .filter((intent) => intent.sessionId === id)

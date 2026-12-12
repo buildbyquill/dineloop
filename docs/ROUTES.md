@@ -12,7 +12,7 @@
 | `/feedback/[orderId]` | Customer | 1–5 rating, optional note, skip | `table` |
 | `/admin` | Admin | Overview: KPI cards, guest assistance queue, ready/serving queue, live orders, sales chart | — |
 | `/admin/orders` | Admin | Order table, filters, delay toggle, order/payment detail, bill, cancel | `status`, `order` |
-| `/admin/tables` | Admin | Table grid, add/edit/delete, single QR download, bulk QR toolkit/print/export, session bill view | `table` |
+| `/admin/tables` | Admin | Table grid, add/edit/delete, QR token regeneration, single QR download, bulk QR toolkit/print/export, session bill view | `table` |
 | `/admin/menu` | Admin | Categories CRUD, items, ordering pause, bulk availability, duplicate, customization builder | `tab=items|groups|categories`, `search` |
 | `/admin/customers` | Admin | Optional customer profiles, consent status, loyalty redemption & activity history | `search` |
 | `/admin/feedback` | Admin | Rating distribution, reviews, filters | `rating` |
@@ -30,11 +30,11 @@ The write surface was consolidated into one typed endpoint during implementation
 
 | Route | Method | Purpose |
 |---|---|---|
-| `/api/state` | GET | Full snapshot for initial render, polling fallback and refresh; includes `version` |
-| `/api/mutations` | POST | Apply any typed `Mutation` (see below) and return the updated snapshot |
-| `/api/tables/[id]/qr` | GET | Generate QR PNG for the table check-in URL (`?download=1` forces attachment) |
-| `/api/tables/qr` | GET | All active/inactive table menu URLs plus PNG data URLs for the QR toolkit |
-| `/api/sessions/[id]/bill` | GET | Server-calculated session bill, paid total, outstanding orders and latest payment intent |
+| `/api/state` | GET | Full snapshot for staff; guest table/session data requires the matching `?table=N&k=...` token; includes `version` |
+| `/api/mutations` | POST | Apply any typed `Mutation` (see below) and return a role-scoped snapshot; table orders require the QR token |
+| `/api/tables/[id]/qr` | GET | Generate a QR PNG carrying the table check-in URL (`?download=1` forces attachment) |
+| `/api/tables/qr` | GET | All active/inactive table menu URLs (`?table=N&k=...`) plus PNG data URLs for the QR toolkit |
+| `/api/sessions/[id]/bill` | GET | Server-calculated session bill; guests must present the matching table token |
 | `/api/payments/intent` | POST | Create a server-priced sandbox payment intent; rejects stale/duplicate amounts |
 | `/api/payments/simulate` | POST | Local simulator shortcut that signs a gateway-shaped event and runs the verified webhook pipeline |
 | `/api/payments/webhook` | POST | Signature-verified gateway event (Razorpay raw-body signature); the only settlement path |

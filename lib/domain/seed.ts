@@ -1,4 +1,5 @@
 import { estimateOrderMinutes } from './eta';
+import { createQrToken } from './qr-token';
 import { calculateTotals, priceCartLine } from './rules';
 import { themeForPreset } from '@/lib/theme/presets';
 import type {
@@ -94,6 +95,7 @@ const tables: RestaurantTable[] = Array.from({ length: 16 }, (_, index) => {
     tableNumber,
     label: `T${tableNumber}`,
     qrCode: `olive-kitchen-table-${tableNumber}`,
+    qrToken: createQrToken(),
     active: true,
   };
 });

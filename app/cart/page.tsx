@@ -88,7 +88,7 @@ function CartContent() {
   const resolvedTable = activeTables.find((entry) => entry.tableNumber === activeTable);
   const menuBackHref =
     activeMode === 'table'
-      ? `/menu/${snapshot.restaurant.slug}?table=${activeTable}&mode=table`
+      ? `/menu/${snapshot.restaurant.slug}?table=${activeTable}&mode=table${params.get('k') ? `&k=${encodeURIComponent(params.get('k')!)}` : ''}`
       : `/menu/${snapshot.restaurant.slug}?mode=${activeMode}`;
   const orderingPaused = Boolean(snapshot.restaurant.settings.operations.orderingPaused);
   const pauseMessage =
@@ -124,6 +124,7 @@ function CartContent() {
       role: 'customer',
       fulfilmentMode: activeMode,
       tableNumber: activeMode === 'table' ? resolvedTable!.tableNumber : null,
+      tableToken: activeMode === 'table' ? params.get('k') ?? undefined : undefined,
       customerName: customerName.trim() || undefined,
       customerPhone: customerPhone.trim() || undefined,
       pickupAt,
@@ -139,7 +140,7 @@ function CartContent() {
       pushToast({ tone: 'success', title: `Order #${order.orderNumber} sent to kitchen`, description: 'Tracking updates will appear live.' });
       const targetQuery =
         activeMode === 'table' && resolvedTable
-          ? `?table=${resolvedTable.tableNumber}&placed=1`
+          ? `?table=${resolvedTable.tableNumber}${params.get('k') ? `&k=${encodeURIComponent(params.get('k')!)}` : ''}&placed=1`
           : `?mode=${activeMode}&placed=1`;
       router.push(`/orders/${order.id}${targetQuery}`);
     } else if (!result.ok) {
@@ -176,7 +177,7 @@ function CartContent() {
                   type="button"
                   onClick={() => {
                     setFormError(null);
-                    const url = modeOption === 'table' ? `/cart?table=${activeTable}&mode=table` : `/cart?mode=${modeOption}`;
+                    const url = modeOption === 'table' ? `/cart?table=${activeTable}&mode=table${params.get('k') ? `&k=${encodeURIComponent(params.get('k')!)}` : ''}` : `/cart?mode=${modeOption}`;
                     router.replace(url, { scroll: false });
                   }}
                   className={cn(
@@ -202,7 +203,7 @@ function CartContent() {
                   type="button"
                   onClick={() => {
                     setTableNumber(entry.tableNumber);
-                    router.replace(`/cart?table=${entry.tableNumber}&mode=table`);
+                    router.replace(`/cart?table=${entry.tableNumber}&mode=table${params.get('k') ? `&k=${encodeURIComponent(params.get('k')!)}` : ''}`);
                   }}
                   className="min-h-9 rounded-xl border border-line bg-card px-3 text-xs font-semibold text-ink hover:border-forest/40"
                 >

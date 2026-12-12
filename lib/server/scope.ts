@@ -1,12 +1,13 @@
 import type { Snapshot } from '@/lib/domain/types';
 import { DomainError } from '@/lib/domain/rules';
+import { matchesQrToken } from '@/lib/domain/qr-token';
 
 /**
  * Customer/guest data boundary.
  *
  * The full restaurant snapshot is a staff view. Guests receive only:
  *  - public menu and table metadata
- *  - orders for the table they presented (`?table=`) plus their own guest token
+ *  - orders for a table whose QR token they presented, plus their own counter orders
  *  - the payments / payment intents attached to those orders
  *  - their own loyalty activity and customer record (no phone, no consent)
  *
@@ -16,9 +17,11 @@ import { DomainError } from '@/lib/domain/rules';
 export interface CustomerScope {
   tableNumbers: number[];
   guestToken: string;
+  tableToken: string;
 }
 
 const GUEST_TOKEN_PATTERN = /^[A-Za-z0-9_-]{8,120}$/;
+const DEMO_QR_FALLBACK = () => typeof process !== 'undefined' && process.env.TF_DEMO_AUTH === 'on';
 
 export function sanitizeGuestToken(value: unknown): string {
   return typeof value === 'string' && GUEST_TOKEN_PATTERN.test(value.trim()) ? value.trim() : '';
@@ -26,6 +29,7 @@ export function sanitizeGuestToken(value: unknown): string {
 
 export function customerScopeFromRequest(request: Request): CustomerScope {
   let tableNumbers: number[] = [];
+  let tableToken = '';
   try {
     const url = new URL(request.url);
     tableNumbers = (url.searchParams.get('table') ?? '')
@@ -33,12 +37,14 @@ export function customerScopeFromRequest(request: Request): CustomerScope {
       .map((value) => Number(value))
       .filter((value) => Number.isInteger(value) && value > 0)
       .slice(0, 20);
+    tableToken = url.searchParams.get('k') ?? '';
   } catch {
     tableNumbers = [];
   }
   return {
     tableNumbers,
     guestToken: sanitizeGuestToken(request.headers.get('x-guest-token')),
+    tableToken,
   };
 }
 
@@ -47,11 +53,13 @@ export function customerScopeFromMutation(mutation: {
   tableId?: unknown;
   orderId?: unknown;
   guestToken?: unknown;
+  tableToken?: unknown;
 }): CustomerScope {
   const tableNumber = Number(mutation.tableNumber);
   return {
     tableNumbers: Number.isInteger(tableNumber) && tableNumber > 0 ? [tableNumber] : [],
     guestToken: sanitizeGuestToken(mutation.guestToken),
+    tableToken: typeof mutation.tableToken === 'string' ? mutation.tableToken : '',
   };
 }
 
@@ -61,7 +69,7 @@ export function customerScopeFromMutation(mutation: {
  * only the data their own action touched.
  */
 export function customerScopeForGuest(
-  mutation: { tableNumber?: unknown; tableId?: unknown; orderId?: unknown; sessionId?: unknown; guestToken?: unknown },
+  mutation: { tableNumber?: unknown; tableId?: unknown; orderId?: unknown; sessionId?: unknown; guestToken?: unknown; tableToken?: unknown },
   snapshot: Snapshot,
 ): CustomerScope {
   const scope = customerScopeFromMutation(mutation);
@@ -185,30 +193,27 @@ export function assertGuestPaymentTargetScope(
 
 export function sanitizeSnapshotForViewer(snapshot: Snapshot, scope: CustomerScope): Snapshot {
   const tables = snapshot.tables
-    .filter((table) => table.active && scope.tableNumbers.includes(table.tableNumber))
+    .filter(
+      (table) =>
+        table.active &&
+        scope.tableNumbers.includes(table.tableNumber) &&
+        (DEMO_QR_FALLBACK() || matchesQrToken(table.qrToken, scope.tableToken)),
+    )
     .map((table) => ({
       id: table.id,
       restaurantId: snapshot.restaurant.id,
       tableNumber: table.tableNumber,
       label: table.label,
       qrCode: '',
+      qrToken: '',
       active: table.active,
     }));
 
   const tableIds = new Set(tables.map((table) => table.id));
-  const tokenSessionIds = new Set(
-    scope.guestToken
-      ? snapshot.orders
-          .filter((order) => order.guestToken === scope.guestToken && Boolean(order.sessionId))
-          .map((order) => order.sessionId as string)
-      : [],
-  );
-  // Only expose open sessions for bare `?table=N` QR scans so subsequent diners
+  // Only expose open sessions for the authenticated QR table so subsequent diners
   // never inherit previous closed diners' orders or loyalty codes.
   const sessions = snapshot.sessions.filter(
-    (session) =>
-      (tableIds.has(session.tableId) && session.status === 'open') ||
-      tokenSessionIds.has(session.id),
+    (session) => tableIds.has(session.tableId) && session.status === 'open',
   );
   const sessionIds = new Set(sessions.map((session) => session.id));
 
@@ -335,4 +340,17 @@ export function sanitizeSnapshotForViewer(snapshot: Snapshot, scope: CustomerSco
     customers,
     staff: [],
   };
+}
+
+export function assertTableQrScope(request: Request, snapshot: Snapshot, tableId: string) {
+  if (DEMO_QR_FALLBACK()) return;
+  const table = snapshot.tables.find((entry) => entry.id === tableId);
+  const params = new URL(request.url).searchParams;
+  if (
+    !table ||
+    params.get('table') !== String(table.tableNumber) ||
+    !matchesQrToken(table.qrToken, params.get('k'))
+  ) {
+    throw new DomainError('NOT_FOUND', 'Table session not found.', 404);
+  }
 }

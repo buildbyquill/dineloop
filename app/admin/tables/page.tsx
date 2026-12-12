@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Copy, Download, Pencil, Plus, Printer, QrCode, ReceiptText, Trash2 } from 'lucide-react';
+import { Copy, Download, Pencil, Plus, Printer, QrCode, ReceiptText, RefreshCw, Trash2 } from 'lucide-react';
 import { useTableFlow } from '@/components/providers/snapshot-provider';
 import { useToast } from '@/components/providers/toast-provider';
 import { EmptyState, Money, PageSkeleton, SectionHeading } from '@/components/shared/ui-bits';
@@ -62,6 +62,7 @@ export default function AdminTablesPage() {
       tableNumber: max + 1,
       label: `T${max + 1}`,
       qrCode: `${snapshot!.restaurant.slug}-table-${max + 1}`,
+      qrToken: '',
       active: true,
     });
   }
@@ -102,6 +103,15 @@ export default function AdminTablesPage() {
     setBusyId(null);
     if (result.ok) pushToast({ tone: 'success', title: `Closed session for ${table.label}` });
     else setPageError(result.error ?? 'Could not close session.');
+  }
+
+  async function regenerateToken(table: RestaurantTable) {
+    setPageError(null);
+    setBusyId(table.id);
+    const result = await mutate({ type: 'REGENERATE_TABLE_QR_TOKEN', role, tableId: table.id });
+    setBusyId(null);
+    if (result.ok) pushToast({ tone: 'success', title: `QR link regenerated for ${table.label}` });
+    else setPageError(result.error ?? 'Could not regenerate the QR link.');
   }
 
   return (
@@ -161,7 +171,15 @@ export default function AdminTablesPage() {
 
                 <div className="mt-4 flex flex-wrap gap-1.5">
                   <Button size="sm" variant="secondary" onClick={() => setQrTable(table)}><QrCode size={13} /> QR</Button>
-                  <Button asChild size="sm" variant="ghost"><Link href={`/menu/${snapshot.restaurant.slug}?table=${table.tableNumber}`}>Preview</Link></Button>
+                  <Button asChild size="sm" variant="ghost"><Link href={`/menu/${snapshot.restaurant.slug}?table=${table.tableNumber}&k=${encodeURIComponent(table.qrToken)}`}>Preview</Link></Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Regenerate QR token for ${table.label}`}
+                    title="Regenerate QR token"
+                    disabled={busyId === table.id}
+                    onClick={() => void regenerateToken(table)}
+                  ><RefreshCw size={13} /></Button>
                   <Button size="sm" variant="ghost" onClick={() => { setModalError(null); setEditing(table); }}><Pencil size={13} /></Button>
                   <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(table)} disabled={busyId === table.id}><Trash2 size={13} /></Button>
                 </div>
@@ -184,7 +202,7 @@ export default function AdminTablesPage() {
                     <div className="flex flex-col gap-1.5 pt-1">
                       {latestSessionOrder && (
                         <Button asChild size="sm" variant="ghost" className="w-full justify-start">
-                          <Link href={`/bill/${latestSessionOrder.id}?table=${table.tableNumber}`}>
+                          <Link href={`/bill/${latestSessionOrder.id}?table=${table.tableNumber}&k=${encodeURIComponent(table.qrToken)}`}>
                             <ReceiptText size={13} /> View session bill
                           </Link>
                         </Button>

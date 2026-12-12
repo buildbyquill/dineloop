@@ -24,6 +24,7 @@ import { sanitizeRestaurantSettings } from './settings';
 import { isThemePresetId, themeForPreset } from '../theme/presets';
 import { menuCsvErrorSummary, parseMenuCsv, type ParsedGroup } from '../setup/csv';
 import { formatINR, makeId } from '../utils';
+import { createQrToken, matchesQrToken } from './qr-token';
 import type {
   AssistanceRequest,
   BrandTheme,
@@ -92,6 +93,7 @@ export type Mutation =
       lines: CartLine[];
       notes?: string;
       guestToken?: string;
+      tableToken?: string;
     }
   | { type: 'TRANSITION_ORDER'; role: Role; orderId: string; action: OrderAction; customerId?: string | null; guestToken?: string }
   | { type: 'CONFIRM_ORDER_SERVED'; role: Role; orderId: string }
@@ -120,6 +122,7 @@ export type Mutation =
   | { type: 'UPSERT_CATEGORY'; role: Role; category: MenuCategory }
   | { type: 'UPSERT_GROUP'; role: Role; group: CustomizationGroup }
   | { type: 'UPSERT_TABLE'; role: Role; table: RestaurantTable }
+  | { type: 'REGENERATE_TABLE_QR_TOKEN'; role: Role; tableId: string }
   | { type: 'DELETE_TABLE'; role: Role; tableId: string }
   | { type: 'CLOSE_SESSION'; role: Role; sessionId: string }
   | { type: 'UPDATE_SETTINGS'; role: Role; settings: RestaurantSettings }
@@ -326,6 +329,14 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
       requireAdmin(mutation.role);
       const profile = cleanProfile(mutation.profile);
       snapshot.restaurant = { ...snapshot.restaurant, ...profile, setupCompleted: true };
+      return nextVersion(snapshot);
+    }
+
+    case 'REGENERATE_TABLE_QR_TOKEN': {
+      requireAdmin(mutation.role);
+      const table = snapshot.tables.find((entry) => entry.id === mutation.tableId);
+      if (!table) throw new DomainError('NOT_FOUND', 'Table not found.', 404);
+      table.qrToken = createQrToken();
       return nextVersion(snapshot);
     }
 
@@ -576,6 +587,7 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
             tableNumber: number,
             label: `T${number}`,
             qrCode: `${snapshot.restaurant.slug}-table-${number}`,
+            qrToken: createQrToken(),
             active: true,
           });
         }
@@ -625,6 +637,9 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
             (entry) => entry.tableNumber === mutation.tableNumber && entry.active,
           ) ?? null;
         if (!table) throw new DomainError('NOT_FOUND', 'Table not found.', 404);
+        if (!matchesQrToken(table.qrToken, mutation.tableToken)) {
+          throw new DomainError('NOT_FOUND', 'Table not found.', 404);
+        }
       } else {
         if (requestedMode === 'pickup' && !customerName) {
           throw new DomainError('VALIDATION_ERROR', 'Enter a customer name for pickup or preorder.');
@@ -1243,10 +1258,12 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
         (entry) => entry.tableNumber === mutation.table.tableNumber && entry.id !== mutation.table.id,
       );
       if (duplicate) throw new DomainError('CONFLICT', 'That table number already exists.', 409);
+      const existing = snapshot.tables.find((entry) => entry.id === mutation.table.id);
       const table: RestaurantTable = {
         ...mutation.table,
         restaurantId: snapshot.restaurant.id,
         qrCode: mutation.table.qrCode || `olive-kitchen-table-${mutation.table.tableNumber}`,
+        qrToken: existing?.qrToken ?? createQrToken(),
       };
       const index = snapshot.tables.findIndex((entry) => entry.id === table.id);
       if (index >= 0) snapshot.tables[index] = table;

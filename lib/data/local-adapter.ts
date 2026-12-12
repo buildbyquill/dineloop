@@ -4,7 +4,7 @@ import { reduceMutation } from '@/lib/domain/reducer';
 import type { Mutation } from '@/lib/domain/reducer';
 import { createSeedSnapshot } from '@/lib/domain/seed';
 import type { Snapshot } from '@/lib/domain/types';
-import { liveSnapshot, type DataAdapter } from './adapter';
+import { liveSnapshot, migrateSnapshotQrTokens, type DataAdapter } from './adapter';
 
 const STORE_PATH = path.join(process.cwd(), 'data', 'demo-store.json');
 
@@ -17,7 +17,9 @@ export class LocalDemoAdapter implements DataAdapter {
       const raw = await fs.readFile(STORE_PATH, 'utf8');
       const parsed = JSON.parse(raw) as Snapshot;
       if (!parsed?.restaurant?.id) throw new Error('Invalid demo store');
-      return liveSnapshot({ ...parsed, adapter: 'local' });
+      const migrated = migrateSnapshotQrTokens(parsed);
+      if (migrated.changed) await this.write(migrated.snapshot);
+      return liveSnapshot({ ...migrated.snapshot, adapter: 'local' });
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== 'ENOENT') {

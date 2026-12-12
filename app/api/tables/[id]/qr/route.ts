@@ -22,6 +22,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     const params = new URL(request.url).searchParams;
     const url = new URL(`/menu/${snapshot.restaurant.slug}`, publicBaseUrl(request.url));
     url.searchParams.set('table', String(table.tableNumber));
+    url.searchParams.set('k', table.qrToken);
     const dark = safeQrDark(snapshot.restaurant.theme.primary);
     const format = params.get('format') === 'svg' ? 'svg' : 'png';
     const download = params.get('download') === '1';

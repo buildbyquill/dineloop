@@ -143,6 +143,7 @@ export interface RestaurantTable {
   tableNumber: number;
   label: string;
   qrCode: string;
+  qrToken: string;
   active: boolean;
 }
 

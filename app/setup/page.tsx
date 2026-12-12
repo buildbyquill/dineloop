@@ -60,7 +60,8 @@ export default function SetupPage() {
   }, [snapshot, profile, logoUrl, tableTouched]);
 
   const parsedMenu = useMemo(() => (csv.trim() ? parseMenuCsv(csv) : null), [csv]);
-  const customerUrl = `${origin}/menu/${profile?.slug ?? snapshot?.restaurant.slug ?? 'olive-kitchen'}?table=${tableNumber}`;
+  const customerTable = snapshot?.tables.find((table) => table.tableNumber === tableNumber);
+  const customerUrl = `${origin}/menu/${profile?.slug ?? snapshot?.restaurant.slug ?? 'olive-kitchen'}?table=${tableNumber}${customerTable ? `&k=${encodeURIComponent(customerTable.qrToken)}` : ''}`;
 
   async function run(label: string, mutation: Parameters<typeof mutate>[0]) {
     setBusy(label);

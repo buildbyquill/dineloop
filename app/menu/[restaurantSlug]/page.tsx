@@ -124,7 +124,7 @@ function MenuContent() {
     activeMode === 'table'
       ? `table=${table?.tableNumber ?? tableNumber}&mode=table`
       : `mode=${activeMode}`;
-  const cartHref = `/cart?${modeQuery}`;
+  const cartHref = `/cart?${modeQuery}${activeMode === 'table' && params.get('k') ? `&k=${encodeURIComponent(params.get('k')!)}` : ''}`;
   const scopedOrders = snapshot.orders.filter((order) => {
     if (order.status === 'cancelled') return false;
     if (activeMode === 'table' && table) return order.tableId === table.id;
@@ -261,7 +261,7 @@ function MenuContent() {
                       onClick={() => {
                         const nextUrl =
                           modeOption === 'table'
-                            ? `/menu/${snapshot.restaurant.slug}?table=${table?.tableNumber ?? tableNumber}&mode=table`
+                            ? `/menu/${snapshot.restaurant.slug}?table=${table?.tableNumber ?? tableNumber}&mode=table${params.get('k') ? `&k=${encodeURIComponent(params.get('k')!)}` : ''}`
                             : `/menu/${snapshot.restaurant.slug}?mode=${modeOption}`;
                         router.replace(nextUrl, { scroll: false });
                       }}
@@ -355,7 +355,7 @@ function MenuContent() {
                   onClick={() => {
                     setTableNumber(entry.tableNumber);
                     setTablePickerOpen(false);
-                    router.replace(`/menu/${snapshot.restaurant.slug}?table=${entry.tableNumber}`, { scroll: false });
+                    router.replace(`/menu/${snapshot.restaurant.slug}?table=${entry.tableNumber}${params.get('k') ? `&k=${encodeURIComponent(params.get('k')!)}` : ''}`, { scroll: false });
                   }}
                   className={cn(
                     'min-h-10 rounded-xl border px-3.5 text-sm font-semibold transition-colors',

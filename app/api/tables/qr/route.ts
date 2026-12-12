@@ -25,6 +25,7 @@ export async function GET(request: Request) {
       tables.map(async (table) => {
         const url = new URL(`/menu/${snapshot.restaurant.slug}`, origin);
         url.searchParams.set('table', String(table.tableNumber));
+        url.searchParams.set('k', table.qrToken);
         const dataUrl = await QRCode.toDataURL(url.toString(), {
           width: 480,
           margin: 2,

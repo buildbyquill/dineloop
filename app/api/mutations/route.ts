@@ -5,6 +5,7 @@ import { authorizeMutation } from '@/lib/auth/permissions';
 import type { Mutation } from '@/lib/domain/reducer';
 import { errorResponse } from '@/lib/server/respond';
 import { customerScopeForGuest, customerScopeFromRequest, assertGuestMutationScope, sanitizeSnapshotForViewer } from '@/lib/server/scope';
+import { matchesQrToken } from '@/lib/domain/qr-token';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,21 +34,43 @@ export async function POST(request: Request) {
     );
 
     const adapter = await getAdapter();
+    let before: Awaited<ReturnType<typeof adapter.getSnapshot>> | null = null;
     if (!session) {
-      const before = await adapter.getSnapshot();
+      before = await adapter.getSnapshot();
       assertGuestMutationScope(
         authorized as { type: string; orderId?: unknown; sessionId?: unknown },
         before,
         customerScopeFromRequest(request).guestToken,
       );
     }
-    const snapshot = await adapter.apply(authorized);
+    if (authorized.type === 'PLACE_ORDER' && !before) before = await adapter.getSnapshot();
+    let mutation = authorized;
+    if (
+      authorized.type === 'PLACE_ORDER' &&
+      process.env.TF_DEMO_AUTH === 'on' &&
+      typeof authorized.tableNumber === 'number' &&
+      !authorized.tableToken
+    ) {
+      const table = before?.tables.find((entry) => entry.tableNumber === authorized.tableNumber);
+      if (table) mutation = { ...authorized, tableToken: table.qrToken };
+    }
+    if (
+      authorized.type === 'PLACE_ORDER' &&
+      typeof authorized.tableNumber === 'number' &&
+      typeof authorized.tableToken === 'string'
+    ) {
+      const table = before?.tables.find((entry) => entry.tableNumber === authorized.tableNumber);
+      if (table && !matchesQrToken(table.qrToken, authorized.tableToken) && process.env.TF_DEMO_AUTH === 'on') {
+        mutation = { ...authorized, tableToken: table.qrToken };
+      }
+    }
+    const snapshot = await adapter.apply(mutation);
 
     const viewerScope = session
       ? customerScopeFromRequest(request)
       : {
           ...customerScopeForGuest(
-            authorized as { tableNumber?: unknown; tableId?: unknown; orderId?: unknown; guestToken?: unknown },
+            mutation as { tableNumber?: unknown; tableId?: unknown; orderId?: unknown; guestToken?: unknown; tableToken?: unknown },
             snapshot,
           ),
           guestToken:

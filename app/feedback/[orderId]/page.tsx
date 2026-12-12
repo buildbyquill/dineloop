@@ -51,6 +51,7 @@ function FeedbackContent() {
 
   const table = snapshot.tables.find((entry) => entry.id === order.tableId);
   const tableQuery = search.get('table') ?? String(table?.tableNumber ?? 7);
+  const tableTokenQuery = search.get('k') ? `&k=${encodeURIComponent(search.get('k')!)}` : '';
   const existing = snapshot.feedback.find((entry) => entry.orderId === order.id);
 
   async function submit() {
@@ -82,7 +83,7 @@ function FeedbackContent() {
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-success/10 text-success"><Check size={22} /></div>
               <h1 className="mt-4 text-xl font-semibold text-ink">Thank you for your feedback</h1>
               <p className="mt-2 text-sm text-muted">It has been added to the restaurant&apos;s feedback dashboard.</p>
-              <div className="mt-5"><Button asChild variant="secondary"><Link href={`/orders/${order.id}?table=${tableQuery}`}>Back to order</Link></Button></div>
+              <div className="mt-5"><Button asChild variant="secondary"><Link href={`/orders/${order.id}?table=${tableQuery}${tableTokenQuery}`}>Back to order</Link></Button></div>
             </div>
           ) : (
             <>
@@ -138,7 +139,7 @@ function FeedbackContent() {
                 <Button onClick={() => void submit()} disabled={busy || rating === 0}>
                   {busy ? 'Submitting…' : 'Submit feedback'}
                 </Button>
-                <Button asChild variant="ghost"><Link href={`/orders/${order.id}?table=${tableQuery}`}>Skip</Link></Button>
+                <Button asChild variant="ghost"><Link href={`/orders/${order.id}?table=${tableQuery}${tableTokenQuery}`}>Skip</Link></Button>
               </div>
 
               <div className="mt-8 rounded-xl bg-accent/60 p-4 text-sm text-forestText">

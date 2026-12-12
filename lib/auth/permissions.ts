@@ -71,6 +71,7 @@ export function permissionForMutation(mutation: Mutation): Permission | 'server-
     case 'UPSERT_CATEGORY':
     case 'UPSERT_GROUP':
     case 'UPSERT_TABLE':
+    case 'REGENERATE_TABLE_QR_TOKEN':
     case 'DELETE_TABLE':
     case 'CLOSE_SESSION':
     case 'UPDATE_SETTINGS':

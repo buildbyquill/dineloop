@@ -85,7 +85,14 @@ function OrderTrackingContent() {
     setBillLoading(true);
     try {
       const headers = guestToken ? { 'x-guest-token': guestToken } : undefined;
-      const endpoint = sessionId ? `/api/sessions/${sessionId}/bill` : `/api/orders/${orderId}/bill`;
+      const tableQuery = search.get('table') ?? (orderId && order?.tableId
+        ? String(snapshot?.tables.find((entry) => entry.id === order.tableId)?.tableNumber ?? '')
+        : '');
+      const tokenQuery = search.get('k') ?? '';
+      const qrQuery = tableQuery && tokenQuery
+        ? `?table=${encodeURIComponent(tableQuery)}&k=${encodeURIComponent(tokenQuery)}`
+        : '';
+      const endpoint = sessionId ? `/api/sessions/${sessionId}/bill${qrQuery}` : `/api/orders/${orderId}/bill${qrQuery}`;
       const response = await fetch(endpoint, { cache: 'no-store', headers });
       if (!response.ok) throw new Error('Could not load the bill.');
       setBill((await response.json()) as BillPreview);
@@ -95,7 +102,7 @@ function OrderTrackingContent() {
     } finally {
       setBillLoading(false);
     }
-  }, [orderId, sessionId, guestToken]);
+  }, [orderId, order, snapshot, search, sessionId, guestToken]);
 
   useEffect(() => {
     void loadBill();
@@ -120,7 +127,8 @@ function OrderTrackingContent() {
 
   const table = order.tableId ? snapshot.tables.find((entry) => entry.id === order.tableId) : null;
   const tableQuery = search.get('table') ?? (table ? String(table.tableNumber) : '');
-  const navQuery = tableQuery ? `?table=${tableQuery}` : `?mode=${order.fulfilmentMode ?? 'counter'}`;
+  const tableTokenQuery = search.get('k') ? `&k=${encodeURIComponent(search.get('k')!)}` : '';
+  const navQuery = tableQuery ? `?table=${tableQuery}${tableTokenQuery}` : `?mode=${order.fulfilmentMode ?? 'counter'}`;
   const justPlaced = search.get('placed') === '1';
   const currentIndex = order.status === 'cancelled'
     ? -1
@@ -235,7 +243,7 @@ function OrderTrackingContent() {
               {sessionOrders.map((entry) => (
                 <Link
                   key={entry.id}
-                  href={`/orders/${entry.id}?table=${tableQuery}`}
+                  href={`/orders/${entry.id}?table=${tableQuery}${tableTokenQuery}`}
                   className={cn(
                     'rounded-full border px-3 py-1 text-xs font-semibold transition-colors',
                     entry.id === order.id ? 'border-forest bg-forest text-white' : 'border-line bg-surface text-ink hover:border-forest/40',

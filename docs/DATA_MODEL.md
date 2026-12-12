@@ -40,7 +40,8 @@ Order 1───* Payment
 - `restaurant_id` UUID FK → restaurants
 - `table_number` INTEGER NOT NULL
 - `label` TEXT — display label, e.g. `T7`
-- `qr_code` TEXT — token used in QR URL
+- `qr_code` TEXT — stable display/reference value for the table QR
+- `qr_token` TEXT — 32-byte cryptographically random, URL-safe access token used as the QR URL's `k` parameter; regenerate to revoke previously printed links
 - `active` BOOLEAN DEFAULT true
 - `created_at`
 - UNIQUE (`restaurant_id`, `table_number`)

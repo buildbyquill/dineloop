@@ -5,6 +5,7 @@ import { createSeedSnapshot } from '@/lib/domain/seed';
 import type { Snapshot } from '@/lib/domain/types';
 import type { Mutation } from '@/lib/domain/reducer';
 import { isThemePresetId, themeForPreset } from '@/lib/theme/presets';
+import { createQrToken } from '@/lib/domain/qr-token';
 
 export interface DataAdapter {
   readonly name: 'local' | 'supabase';
@@ -71,6 +72,16 @@ export function normalizeSnapshot(value: Snapshot): Snapshot {
       escalatedAt: request.escalatedAt ?? null,
     })),
   };
+}
+
+export function migrateSnapshotQrTokens(value: Snapshot): { snapshot: Snapshot; changed: boolean } {
+  let changed = false;
+  const tables = value.tables.map((table) => {
+    if (typeof table.qrToken === 'string' && table.qrToken.length > 0) return table;
+    changed = true;
+    return { ...table, qrToken: createQrToken() };
+  });
+  return changed ? { snapshot: { ...value, tables }, changed } : { snapshot: value, changed };
 }
 
 /** Normalisation plus time-based automations, applied on every adapter read. */

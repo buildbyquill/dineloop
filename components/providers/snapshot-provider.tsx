@@ -115,6 +115,8 @@ export function SnapshotProvider({ children }: { children: React.ReactNode }) {
       const url = new URL('/api/state', window.location.origin);
       const table = requestTable(tableRef.current);
       if (Number.isInteger(table) && table > 0) url.searchParams.set('table', String(table));
+      const tableToken = new URLSearchParams(window.location.search).get('k');
+      if (tableToken) url.searchParams.set('k', tableToken);
       const guestToken = readGuestToken();
       const response = await fetch(url.toString(), {
         cache: 'no-store',
@@ -232,13 +234,18 @@ export function SnapshotProvider({ children }: { children: React.ReactNode }) {
     async (mutation: Mutation): Promise<MutateResult> => {
       try {
         const guestToken = readGuestToken();
+        const tableToken = new URLSearchParams(window.location.search).get('k');
+        const requestMutation =
+          tableToken && !('tableToken' in mutation)
+            ? { ...mutation, tableToken }
+            : mutation;
         const response = await fetch('/api/mutations', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             ...(guestToken ? { 'x-guest-token': guestToken } : {}),
           },
-          body: JSON.stringify(mutation),
+          body: JSON.stringify(requestMutation),
         });
         const data = await response.json();
         if (!response.ok) {
