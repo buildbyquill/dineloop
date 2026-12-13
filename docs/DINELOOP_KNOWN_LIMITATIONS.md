@@ -1,7 +1,7 @@
 # DineLoop — Known Limitations
 
-**Date:** 2026-12-10
-**Scope:** the current working tree after the recovery execution. Supersedes the older `docs/KNOWN_LIMITATIONS.md` dates where they conflict.
+**Date:** 2026-12-13 (Cloudflare deployment preparation)
+**Scope:** the current working tree after the Cloudflare deployment work. Supersedes the older `docs/KNOWN_LIMITATIONS.md` dates where they conflict.
 
 This document records what is **not** production-ready, what could not be verified in this environment, and what remains outside the tested scope. Status words follow the checklist vocabulary: **COMPLETE AND TESTED**, **IMPLEMENTED BUT NOT LIVE-VERIFIED**, **PARTIALLY COMPLETE**, **BLOCKED**, **NOT IMPLEMENTED**.
 
@@ -12,7 +12,7 @@ This document records what is **not** production-ready, what could not be verifi
 - **Live Supabase verification is BLOCKED.** No authorised project URL, anon key, service-role key, database URL or `supabase/config.toml` is available. The Supabase adapter has mocked PostgREST and contract tests, but no live database round-trip was performed.
 - **Migration status is unverified.** Migrations `0001`–`0007` are present as source, but without project access this environment cannot determine which (if any) are applied remotely. Do not treat source-level RLS checks as evidence that staging policies are active.
 - **The JSONB snapshot remains the runtime write path.** `SupabaseAdapter` scopes `app_states` reads and compare-and-swap updates to `SUPABASE_RESTAURANT_ID`; the normalized relational tables remain a target schema and are not exercised by normal application writes.
-- **Live RLS and tenant isolation are unproven — BLOCKED.** Automated checks assert the lock-down migration contract and tenant scoping in the adapter. A two-restaurant test against authorised Supabase staging is still required.
+- **Live RLS and tenant isolation are unproven — BLOCKED.** Automated checks assert the lock-down migration contract and tenant scoping in the adapter. A two-restaurant isolation scenario was also exercised in Workerd against a temporary local mock PostgREST/Auth backend (tenant B saw only its own state and its own QR token; tenant A credentials were rejected in tenant B). This is mock-level evidence only. A two-restaurant test against authorised Supabase staging is still required to prove live RLS and grants.
 - **Local JSON adapter is single-process.** `LocalDemoAdapter` serializes writes with an in-process promise queue. It is not safe for multiple Node instances or serverless deployment.
 - **E2E is non-hermetic.** `tests/e2e/dineloop.spec.mjs` mutates the business type, fulfilment modes, orders and feedback; `afterAll` sends `RESET`. A failed run can leave state behind, so order numbers and prior feedback differ between runs.
 - **`app_states` is one JSONB blob per restaurant.** Concurrent writes use version-checked compare-and-swap, retry conflicts up to five times with jitter, and return 409 after exhaustion. This has deterministic unit/mock coverage but has not been load-tested against Supabase.
@@ -88,7 +88,23 @@ This document records what is **not** production-ready, what could not be verifi
 - **Discounts are modelled but always zero.** `discountPaise` exists in bill previews and is returned as `0`.
 - **No multi-tenant onboarding flow in tests.** Tenant isolation is enforced by restaurant id in the domain and migrations, but only one demo restaurant is exercised at runtime.
 - **Lint warnings are accepted at the recorded ceiling.** The build passes with 0 errors and 6 warnings; new warnings should be treated as regressions.
-## 10. Explicitly unverified claims
+## 10. Cloudflare deployment
+
+- **Cloudflare deployment is CONFIGURED BUT NOT DEPLOYED.** `@opennextjs/cloudflare` 1.21.0, Wrangler 4.173.1, `wrangler.jsonc` and `open-next.config.ts` are present. A local `cf:build`/Workerd preview is not evidence of a successful remote deployment, custom domain, DNS change or Workers Builds pipeline. No Cloudflare account was authenticated here. The local Workerd build and mock-backed smoke checks did pass (see `DINELOOP_ENVIRONMENT_SETUP.md` section 3.5).
+- **`@cloudflare/next-on-pages` was rejected deliberately.** It would require `export const runtime = "edge"` on every dynamic route and is incompatible with the existing `node:crypto`, `Buffer` and Node route-handler code. The selected OpenNext adapter runs the full Next.js server on the Workers Node compatibility runtime.
+- **`LocalDemoAdapter` does not work on Cloudflare.** It is file-backed (`node:fs`) and single-process. It remains available for `next dev` and tests, and is lazily imported only in local mode. The Worker production path uses `SupabaseAdapter` and fails closed without Supabase configuration.
+- **Workerd preview was verified only against a mock backend.** `npm run preview` runs locally in Workerd with no writable `data/` directory. A temporary Supabase-compatible mock (PostgREST `app_states` compare-and-swap, `staff`/`staff_auth_sessions`, login-limiter RPC and Auth password grant) was used to run authentication, sessions, tenant isolation, QR endpoints, ordering, kitchen, billing and admin flows inside Workerd; all 32 checks passed. That mock is not Supabase: real PostgREST/Auth behaviour, RLS, migrations, quotas and latency remain unverified. A live Supabase-backed Workerd run is still required.
+- **No cache bindings are configured.** The app is fully dynamic and does not use ISR, the Next data cache or on-demand revalidation, so there is no R2 bucket, Durable Object queue or D1 tag cache. If caching is introduced, add both the bindings in `wrangler.jsonc` and the overrides in `open-next.config.ts`.
+- **`global_fetch_strictly_public` blocks private-network fetches.** The committed Worker configuration enables it, so server-side Supabase requests must reach a public HTTPS Supabase URL. The mock-backed Workerd verification used a temporary copy of the config with this flag removed to reach `http://127.0.0.1`; that copy is not committed and must not be used for deployment.
+- **In-memory state is isolate-local.** The cached adapter promise, local login-attempt map and any in-process ordering assumptions do not survive isolate recycling and are not shared across instances. Production authentication, sessions and rate limiting use the Supabase-backed paths from migration `0008`.
+- **Workers request limits were not load-tested.** Each mutation can perform several Supabase round-trips (read, optimistic compare-and-swap, retry). Cloudflare CPU/subrequest limits and cold-start behaviour have not been measured under production traffic.
+- **Worker bundle size was not certified against plan limits.** `cf:build` output should be checked against the account plan's compressed Worker size before deployment.
+- **Build-time versus runtime configuration is easy to misconfigure.** `NEXT_PUBLIC_*` values are inlined during `next build`, so Workers Builds must have them as build variables, while server secrets must be runtime secrets. `wrangler.jsonc` contains only non-secret defaults.
+- **Secrets must never be committed.** `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_AUTH_ANON_KEY`, `SESSION_SECRET` and payment secrets must be uploaded with `wrangler secret put` or the dashboard. A repository contract test checks `wrangler.jsonc` for accidental secret keys, but it cannot detect a secret pasted elsewhere.
+- **Custom domain, TLS, DNS and QR stability are unverified.** `PUBLIC_APP_URL` must be set to the final HTTPS origin before QR codes are printed. Changing the hostname later invalidates previously printed QR codes.
+- **No R2/DO/D1 operational runbook exists** because those services are not used yet. Adding them later requires deployment-time binding creation and migration/versioning procedures.
+
+## 11. Explicitly unverified claims
 
 The following were **not** performed in this environment and must not be claimed as complete:
 
@@ -99,3 +115,8 @@ The following were **not** performed in this environment and must not be claimed
 5. A load, soak, penetration or accessibility audit.
 6. A multi-instance/serverless concurrency test.
 7. A real-device mobile pilot or go/no-go sign-off.
+8. A remote Cloudflare Workers deployment, preview URL or Workers Builds pipeline.
+9. A Supabase-backed end-to-end run inside Workerd against a real Supabase project (login, sessions, tenant isolation, ordering, kitchen, billing, admin). A mock-backed Workerd run was performed (see section 10) but does not prove live database behaviour.
+10. Cloudflare DNS, custom domain, WAF, cache rules or production secret configuration.
+11. Worker CPU/subrequest-limit, cold-start or bundle-size certification against the target Cloudflare plan.
+12. Verification that `PUBLIC_APP_URL` QR links remain stable after a domain or deployment change.

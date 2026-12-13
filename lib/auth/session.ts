@@ -1,7 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { DomainError } from '@/lib/domain/rules';
 import type { StaffRole } from '@/lib/domain/types';
-import { createSessionRecord, findActiveSession, revokeSession } from './session-store';
 import type { SessionRecord } from './session-store';
 import { DEVELOPMENT_SESSION_SECRET, SESSION_COOKIE } from './session-token';
 export { SESSION_COOKIE } from './session-token';
@@ -39,7 +38,20 @@ export interface SessionStore {
   revokeSession(sid: string): Promise<void>;
 }
 
-const localSessionStore: SessionStore = { createSessionRecord, findActiveSession, revokeSession };
+const localSessionStore: SessionStore = {
+  async createSessionRecord(staffId, ttlSeconds) {
+    const store = await import('./session-store');
+    return store.createSessionRecord(staffId, ttlSeconds);
+  },
+  async findActiveSession(sid) {
+    const store = await import('./session-store');
+    return store.findActiveSession(sid);
+  },
+  async revokeSession(sid) {
+    const store = await import('./session-store');
+    return store.revokeSession(sid);
+  },
+};
 
 /**
  * Server-only signing secret. In production the app refuses to create or read

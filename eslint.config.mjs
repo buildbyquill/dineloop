@@ -12,7 +12,7 @@ const eslintConfig = [
     },
   },
   {
-    ignores: ['.next/**', 'out/**', 'build/**', 'next-env.d.ts', 'playwright-report/**', 'test-results/**', '.freebuff/**', 'data/**', 'docs/**', 'public/**', 'supabase/**'],
+    ignores: ['.next/**', '.open-next/**', '.wrangler/**', 'cloudflare-env.d.ts', 'out/**', 'build/**', 'next-env.d.ts', 'playwright-report/**', 'test-results/**', '.freebuff/**', 'data/**', 'docs/**', 'public/**', 'supabase/**'],
   },
 ];
 

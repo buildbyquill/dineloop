@@ -4,6 +4,9 @@ import { DEMO_RESTAURANT_ID } from '@/lib/domain/seed';
 import { getConfiguredRestaurantId } from '@/lib/data/configuration';
 import type { StaffRole } from '@/lib/domain/types';
 import { hashPassword, verifyPassword } from './password';
+import { normalizeUsername } from './username';
+
+export { normalizeUsername } from './username';
 
 /**
  * Server-only staff credential store.
@@ -80,10 +83,6 @@ async function readAll(): Promise<StaffAccount[]> {
     await fs.writeFile(ACCOUNTS_PATH, JSON.stringify(seeded, null, 2), 'utf8');
     return seeded;
   }
-}
-
-export function normalizeUsername(value: unknown): string {
-  return typeof value === 'string' ? value.trim().toLowerCase() : '';
 }
 
 export async function findAccountByUsername(username: string): Promise<StaffAccount | null> {

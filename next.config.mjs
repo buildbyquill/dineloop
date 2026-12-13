@@ -13,3 +13,10 @@ const nextConfig = {
 };
 
 export default nextConfig;
+
+// Lets `next dev` resolve Cloudflare bindings for local development. The app
+// does not use bindings yet, but this keeps local and Worker environments in
+// step and is required if R2/D1/DO caching is enabled later.
+import { initOpenNextCloudflareForDev } from '@opennextjs/cloudflare';
+
+initOpenNextCloudflareForDev();

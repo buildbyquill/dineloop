@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
-import { authenticate, normalizeUsername } from '@/lib/auth/accounts';
 import { demoAuthEnabled, issueStaffSession } from '@/lib/auth';
 import { getAdapter } from '@/lib/data';
 import { authenticateSupabaseStaff, consumeSupabaseLoginAttempt, hashLoginRateLimitKey } from '@/lib/auth/supabase-provider';
 import { sessionCookie, type StaffPrincipal } from '@/lib/auth/session';
+import { normalizeUsername } from '@/lib/auth/username';
 import { DomainError } from '@/lib/domain/rules';
 import { errorResponse } from '@/lib/server/respond';
 
@@ -71,6 +71,9 @@ export async function POST(request: Request) {
       account = await authenticateSupabaseStaff(username, password);
     } else {
       assertNotRateLimited(key);
+      // File-backed credentials are local-development only; load them lazily
+      // so the Cloudflare Worker never initialises the JSON account store.
+      const { authenticate } = await import('@/lib/auth/accounts');
       account = await authenticate(username, password);
     }
     if (!account) {

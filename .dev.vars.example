@@ -1,0 +1,9 @@
+# Local-only values for `wrangler dev` / `opennextjs-cloudflare preview`.
+# Copy this file to `.dev.vars` (gitignored). Never commit real secrets.
+#
+# Use the "development" Next.js environment so `.env.development`/`.env` values
+# are loaded. Cloudflare preview runs in workerd; the file-backed
+# LocalDemoAdapter is not supported there. To exercise data-backed flows in
+# preview, point the Worker at an authorised Supabase project (see
+# DINELOOP_ENVIRONMENT_SETUP.md).
+NEXTJS_ENV=development

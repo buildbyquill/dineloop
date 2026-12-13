@@ -1,5 +1,4 @@
 import { NextResponse } from 'next/server';
-import { findAccountByUsername } from '@/lib/auth/accounts';
 import { demoAuthEnabled } from '@/lib/auth';
 import { issueSession, sessionCookie } from '@/lib/auth/session';
 import type { StaffRole } from '@/lib/domain/types';
@@ -23,6 +22,7 @@ export async function GET(request: Request) {
     return NextResponse.redirect(new URL(`/login?next=${encodeURIComponent(next)}`, url.origin), 303);
   }
 
+  const { findAccountByUsername } = await import('@/lib/auth/accounts');
   const account = await findAccountByUsername(requested);
   if (!account || account.accountStatus !== 'active') {
     return NextResponse.redirect(new URL('/login', url.origin), 303);

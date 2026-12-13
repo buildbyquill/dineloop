@@ -1,7 +1,6 @@
 import { getAdapter, getDataRestaurantId } from '@/lib/data';
 import { DomainError } from '@/lib/domain/rules';
 import type { StaffRole } from '@/lib/domain/types';
-import { findAccountById } from './accounts';
 import { isDemoAuthenticationAllowed } from './demo-mode';
 import { createSupabaseSessionStore, findSupabaseStaffByAuthUserId } from './supabase-provider';
 import { issueSession, resolveSession, revokeSessionToken, type StaffPrincipal, type StaffSession } from './session';
@@ -12,10 +11,15 @@ export type { StaffSession } from './session';
 /** Resolves the verified staff session for a request, or null for guests. */
 export async function getStaffSession(request: Request): Promise<StaffSession | null> {
   const adapter = await getAdapter();
-  const session =
-    adapter.name === 'local'
-      ? await resolveSession(request, findAccountById)
-      : await resolveSession(request, findSupabaseStaffByAuthUserId, createSupabaseSessionStore());
+  let session: StaffSession | null;
+  if (adapter.name === 'local') {
+    // The local account store is file-backed and Node-only. Dynamic import
+    // keeps it out of the production Cloudflare Worker execution path.
+    const { findAccountById } = await import('./accounts');
+    session = await resolveSession(request, findAccountById);
+  } else {
+    session = await resolveSession(request, findSupabaseStaffByAuthUserId, createSupabaseSessionStore());
+  }
   return session?.restaurantId === getDataRestaurantId() ? session : null;
 }
 

@@ -1,0 +1,31 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "dineloop",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": [
+    // Required by @opennextjs/cloudflare: Node.js APIs, Buffer, node:crypto.
+    "nodejs_compat",
+    // Keep server-side fetch calls from reaching private network addresses.
+    "global_fetch_strictly_public"
+  ],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "observability": {
+    "enabled": true
+  },
+  // Secret values (SUPABASE_SERVICE_ROLE_KEY, SUPABASE_AUTH_ANON_KEY,
+  // SESSION_SECRET, etc.) must be set with `wrangler secret put` or the
+  // Cloudflare dashboard. Never put them in this file.
+  "vars": {
+    // Non-secret runtime defaults. Production must never use the file-backed
+    // LocalDemoAdapter.
+    "DATA_ADAPTER": "supabase",
+    "TF_DEMO_AUTH": "off"
+  },
+  // Do not delete environment variables/secrets configured in the dashboard
+  // when a new version is deployed.
+  "keep_vars": true
+}
