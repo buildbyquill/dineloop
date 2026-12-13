@@ -39,9 +39,11 @@ npm run dev            # http://localhost:3000
 Production-style local run:
 
 ```powershell
-npm run build
+npm run build        # OpenNext build (also produces .next via build:next)
 npm run start
 ```
+
+For a plain Next.js build without the Cloudflare bundle, use `npm run build:next`.
 
 Useful demo sign-ins (created on first start unless overridden by `TF_SEED_*_PASSWORD`):
 
@@ -87,7 +89,7 @@ Key files:
 | `open-next.config.ts` | `defineCloudflareConfig({})`; no cache overrides because none are used |
 | `public/_headers` | Immutable caching for `/_next/static/*` |
 | `.dev.vars.example` | Local preview template (`NEXTJS_ENV=development`) |
-| `package.json` | `cf:build`, `preview`, `deploy`, `upload`, `cf-typegen` scripts |
+| `package.json` | `build`/`build:next`, `cf:build`, `preview`, `deploy`, `upload`, `cf-typegen` scripts |
 
 ### 3.2 Local development versus the Worker runtime
 
@@ -106,9 +108,16 @@ npm run upload       # build, then upload a version without promoting it
 npm run cf-typegen   # regenerate cloudflare-env.d.ts from bindings
 ```
 
-`npm run build` still produces the normal Next.js build used by Node hosting and local E2E tests. `npm run start` (Node) is unchanged.
+`npm run cf:build` is an explicit OpenNext build. `npm run build` also runs the OpenNext build, because Cloudflare Workers Builds auto-detects `npm run build`; this keeps the dashboard default working. It still produces the normal `.next` output (via `build:next`) for Node hosting and local E2E. `open-next.config.ts` sets `buildCommand: 'npm run build:next'` so OpenNext does not call `npm run build` recursively. `npm run start` (Node) is unchanged.
 
 Deployment requires an authenticated Wrangler session (`wrangler login`) and an account with Workers access. **No deployment, DNS change or production infrastructure change was performed in this environment.**
+
+When configuring Workers Builds, the auto-detected commands are safe to keep:
+
+- Build command: `npm run build`
+- Deploy command: `npx wrangler deploy`
+
+Using `npm run cf:build` as the build command is also equivalent. Do not set the deploy command to `npm run deploy` while a build command is also configured, or the project will build twice.
 
 ### 3.4 Environment variables and secrets on Cloudflare
 
@@ -270,6 +279,8 @@ Migration status could not be queried: `supabase/config.toml` and authorised sta
 | `npm run lint` | `eslint .` | none |
 | `npm test` | `node --test tests/*.test.mjs` | Spawns `npm run dev` on **3100** and mutates `data/demo-store.json` |
 | `npm run test:e2e` | `playwright test` | Spawns `npm run dev` on **3105** and mutates `data/demo-store.json` |
+| `npm run build` | OpenNext build; delegates to `next build` via `build:next` | Writes `.next/` and `.open-next/`; no network deployment |
+| `npm run build:next` | Plain `next build` | Writes `.next/` only |
 | `npm run cf:build` | `opennextjs-cloudflare build` (runs `next build` first) | Writes `.open-next/`; no network deployment |
 | `npm run preview` | Cloudflare build + local `wrangler dev` | Serves the Workerd bundle locally; does not publish |
 
@@ -283,9 +294,9 @@ Cloudflare preview must not point at the shared local JSON store. The Workerd ch
 
 ## 7. Production build expectations
 
-`npm run build` was last observed to compile the Next.js production output with no errors; route count is recorded in the final deployment report. Build output is intentionally not committed (`.next/`).
+`npm run build` and `npm run cf:build` were last observed to compile the Next.js production output and write the OpenNext bundle with no errors; route and bundle counts are recorded in the final deployment report. Build output is intentionally not committed (`.next/`, `.open-next/`).
 
-`npm run cf:build` additionally writes `.open-next/worker.js`, `.open-next/assets/` and the OpenNext server bundles. `.open-next/`, `.wrangler/`, `.dev.vars` and generated Cloudflare types are gitignored. A successful bundle is **not** proof of deployment.
+The OpenNext build writes `.open-next/worker.js`, `.open-next/assets/`, `.open-next/.build/open-next.config.edge.mjs` and the server bundles. `.open-next/`, `.wrangler/`, `.dev.vars` and generated Cloudflare types are gitignored. A successful bundle is **not** proof of deployment.
 
 ---
 

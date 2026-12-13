@@ -10,4 +10,15 @@ import { defineCloudflareConfig } from '@opennextjs/cloudflare';
  * `wrangler.jsonc` and the cache overrides here. See the OpenNext Cloudflare
  * caching guide.
  */
-export default defineCloudflareConfig({});
+const cloudflareConfig = defineCloudflareConfig({});
+
+const config = {
+  ...cloudflareConfig,
+  // `npm run build` runs the OpenNext build so Cloudflare Workers Builds works
+  // with its auto-detected commands. Point OpenNext at the plain Next.js build
+  // to avoid calling `npm run build` recursively. `defineCloudflareConfig`
+  // drops unknown top-level keys, so this must be spread onto its result.
+  buildCommand: 'npm run build:next',
+};
+
+export default config;

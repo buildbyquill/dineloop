@@ -42,6 +42,8 @@ test('Wrangler configuration never contains server secrets', async () => {
 
 test('Cloudflare build and preview scripts are wired to the adapter', async () => {
   const packageJson = JSON.parse(await readFile(new URL('package.json', root), 'utf8'));
+  assert.match(packageJson.scripts.build, /opennextjs-cloudflare build/);
+  assert.match(packageJson.scripts['build:next'], /next build/);
   assert.match(packageJson.scripts['cf:build'], /opennextjs-cloudflare build/);
   assert.match(packageJson.scripts.preview, /opennextjs-cloudflare build .* opennextjs-cloudflare preview/);
   assert.match(packageJson.scripts.deploy, /opennextjs-cloudflare build .* opennextjs-cloudflare deploy/);
@@ -81,5 +83,6 @@ test('file-backed adapters load lazily so the production Worker does not initial
 test('OpenNext config declares the Cloudflare adapter without unused cache bindings', async () => {
   const config = await readFile(new URL('open-next.config.ts', root), 'utf8');
   assert.match(config, /defineCloudflareConfig/);
+  assert.match(config, /buildCommand:\s*['"]npm run build:next['"]/);
   assert.doesNotMatch(config, /r2-incremental-cache|do-queue|d1-next-tag-cache/);
 });
