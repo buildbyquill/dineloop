@@ -275,6 +275,9 @@ before(async () => {
     env: {
       ...process.env,
       NEXT_TELEMETRY_DISABLED: '1',
+      // Pin the demo adapter so a developer's `.env.local` (which points at the
+      // live Supabase project) can never leak into the hermetic test run.
+      DATA_ADAPTER: 'local',
       // The suite exercises the production authorization path; the
       // development-only demo login shortcut stays off.
       TF_DEMO_AUTH: 'off',
@@ -2744,6 +2747,9 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
       NEXT_TELEMETRY_DISABLED: '1',
       TF_DEMO_AUTH: 'off',
       DATA_ADAPTER: 'supabase',
+      // Pin the tenant the in-process fake PostgREST serves; a developer's
+      // `.env.local` may point at the live café.
+      SUPABASE_RESTAURANT_ID: 'rest_olive_kitchen',
       NEXT_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${address.port}`,
       SUPABASE_AUTH_ANON_KEY: authAnonKey,
       SUPABASE_SERVICE_ROLE_KEY: serviceRoleKey,
