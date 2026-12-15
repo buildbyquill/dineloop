@@ -106,6 +106,13 @@ export class SupabaseAdapter implements DataAdapter {
   }
 
   async apply(mutation: Mutation): Promise<Snapshot> {
+    if (mutation.type === 'RESET') {
+      throw new DomainError(
+        'FORBIDDEN_DEMO_ACTION',
+        'Demo reset is disabled on the Supabase adapter.',
+        403,
+      );
+    }
     // A busy service can have many tables submitting at once; every conflicting
     // writer still only needs one successful round, so allow enough retries for
     // a full 20-table burst to serialize instead of surfacing a 409.

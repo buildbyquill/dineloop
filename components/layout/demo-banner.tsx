@@ -4,9 +4,13 @@ import Link from 'next/link';
 import { FlaskConical } from 'lucide-react';
 import { useTableFlow } from '@/components/providers/snapshot-provider';
 import { ThemeToggle } from '@/components/layout/theme-toggle';
+import { isDemoBannerVisible } from '@/lib/auth/demo-mode';
 
 export function DemoBanner({ compact = false }: { compact?: boolean }) {
   const { snapshot, role, staff } = useTableFlow();
+  if (!isDemoBannerVisible({ NEXT_PUBLIC_DEMO_MODE: process.env.NEXT_PUBLIC_DEMO_MODE })) {
+    return null;
+  }
   return (
     <div
       className={`no-print flex flex-wrap items-center justify-between gap-2 border-b border-line bg-card/90 px-4 py-2 text-xs text-muted ${compact ? '' : 'md:px-6'}`}

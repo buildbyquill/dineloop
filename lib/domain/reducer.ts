@@ -322,6 +322,18 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
 
   switch (mutation.type) {
     case 'RESET': {
+      const env: Record<string, string | undefined> = typeof process !== 'undefined' ? process.env : {};
+      if (
+        input.adapter === 'supabase' ||
+        env.DATA_ADAPTER?.trim() === 'supabase' ||
+        env.NODE_ENV === 'production'
+      ) {
+        throw new DomainError(
+          'FORBIDDEN_DEMO_ACTION',
+          'Demo reset is disabled in production and when using Supabase.',
+          403,
+        );
+      }
       return createSeedSnapshot();
     }
 

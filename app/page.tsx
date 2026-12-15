@@ -17,6 +17,7 @@ import { useTableFlow } from '@/components/providers/snapshot-provider';
 import { useToast } from '@/components/providers/toast-provider';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { isDemoResetAllowed } from '@/lib/auth/demo-mode';
 import type { Role } from '@/lib/domain/types';
 import { formatINR } from '@/lib/utils';
 
@@ -43,6 +44,9 @@ export default function DemoEntryPage() {
       ? `/menu/${snapshot.restaurant.slug}?table=${tableNumber}${snapshot.tables.find((table) => table.tableNumber === tableNumber)?.qrToken ? `&k=${encodeURIComponent(snapshot.tables.find((table) => table.tableNumber === tableNumber)!.qrToken)}` : ''}`
       : `/menu/${snapshot.restaurant.slug}?mode=${snapshot.restaurant.fulfilmentModes[0] ?? 'counter'}`
     : '/menu/olive-kitchen?table=7';
+  const canResetDemo =
+    snapshot?.adapter === 'local' &&
+    isDemoResetAllowed({ NODE_ENV: process.env.NODE_ENV }, snapshot.adapter);
 
   return (
     <main className="min-h-screen bg-surface">
@@ -109,7 +113,7 @@ export default function DemoEntryPage() {
           })}
         </section>
 
-        <section className="mt-8 grid gap-4 md:grid-cols-3">
+        <section className={`mt-8 grid gap-4 ${canResetDemo ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
           <Card className="p-5">
             <div className="text-xs font-semibold uppercase tracking-wide text-muted">Start at table</div>
             <div className="mt-3 flex flex-wrap gap-2">
@@ -146,40 +150,42 @@ export default function DemoEntryPage() {
               )}
             </div>
           </Card>
-          <Card className="p-5">
-            <div className="text-xs font-semibold uppercase tracking-wide text-muted">Demo controls</div>
-            <p className="mt-3 text-sm text-muted">Restore all seed data after exploring the workflow.</p>
-            {!staff ? (
-              <Link href="/login?next=/" className="tf-btn-secondary mt-4 inline-flex px-3 py-2 text-xs">
-                Sign in to reset demo data
-              </Link>
-            ) : confirmReset ? (
-              <div className="mt-4 flex flex-wrap gap-2">
-                <Button
-                  variant="danger"
-                  size="sm"
-                  disabled={resetBusy}
-                  onClick={async () => {
-                    setResetBusy(true);
-                    const result = await mutate({ type: 'RESET' });
-                    setRole('customer');
-                    setTableNumber(7);
-                    setResetBusy(false);
-                    setConfirmReset(false);
-                    if (result.ok) pushToast({ tone: 'success', title: 'Demo data restored', description: 'Seed restaurant state is active again.' });
-                    else pushToast({ tone: 'error', title: 'Reset failed', description: result.error ?? 'Could not reset demo data.' });
-                  }}
-                >
-                  {resetBusy ? 'Resetting…' : 'Confirm reset'}
+          {canResetDemo && (
+            <Card className="p-5">
+              <div className="text-xs font-semibold uppercase tracking-wide text-muted">Demo controls</div>
+              <p className="mt-3 text-sm text-muted">Restore all seed data after exploring the workflow.</p>
+              {!staff ? (
+                <Link href="/login?next=/" className="tf-btn-secondary mt-4 inline-flex px-3 py-2 text-xs">
+                  Sign in to reset demo data
+                </Link>
+              ) : confirmReset ? (
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    disabled={resetBusy}
+                    onClick={async () => {
+                      setResetBusy(true);
+                      const result = await mutate({ type: 'RESET' });
+                      setRole('customer');
+                      setTableNumber(7);
+                      setResetBusy(false);
+                      setConfirmReset(false);
+                      if (result.ok) pushToast({ tone: 'success', title: 'Demo data restored', description: 'Seed restaurant state is active again.' });
+                      else pushToast({ tone: 'error', title: 'Reset failed', description: result.error ?? 'Could not reset demo data.' });
+                    }}
+                  >
+                    {resetBusy ? 'Resetting…' : 'Confirm reset'}
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => setConfirmReset(false)}>Cancel</Button>
+                </div>
+              ) : (
+                <Button variant="secondary" className="mt-4" onClick={() => setConfirmReset(true)}>
+                  <RotateCcw size={16} /> Reset demo data
                 </Button>
-                <Button variant="ghost" size="sm" onClick={() => setConfirmReset(false)}>Cancel</Button>
-              </div>
-            ) : (
-              <Button variant="secondary" className="mt-4" onClick={() => setConfirmReset(true)}>
-                <RotateCcw size={16} /> Reset demo data
-              </Button>
-            )}
-          </Card>
+              )}
+            </Card>
+          )}
         </section>
 
         <footer className="mt-12 flex flex-wrap items-center gap-4 border-t border-line pt-6 text-xs text-muted">

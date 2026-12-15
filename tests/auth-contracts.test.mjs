@@ -2,7 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { isDemoAuthenticationAllowed } from '../lib/auth/demo-mode.ts';
+import {
+  isDemoAuthenticationAllowed,
+  isDemoBannerVisible,
+  isDemoResetAllowed,
+} from '../lib/auth/demo-mode.ts';
 import { consumeSharedLoginAttempt } from '../lib/auth/shared-rate-limit.ts';
 import { verifyMiddlewareSessionToken } from '../lib/auth/session-token.ts';
 
@@ -88,4 +92,28 @@ test('staff cookies retain HTTP-only, SameSite=Lax and production Secure attribu
   const sessionSource = await readFile(new URL('../lib/auth/session.ts', import.meta.url), 'utf8');
   assert.match(sessionSource, /HttpOnly; SameSite=Lax/);
   assert.match(sessionSource, /process\.env\.NODE_ENV === 'production' \? '; Secure' : ''/);
+});
+
+test('demo reset is disallowed in production or when DATA_ADAPTER=supabase', () => {
+  assert.equal(isDemoResetAllowed({ NODE_ENV: 'production', DATA_ADAPTER: 'local' }, 'local'), false);
+  assert.equal(isDemoResetAllowed({ NODE_ENV: 'development', DATA_ADAPTER: 'supabase' }, 'local'), false);
+  assert.equal(isDemoResetAllowed({ NODE_ENV: 'development', DATA_ADAPTER: 'local' }, 'supabase'), false);
+  assert.equal(isDemoResetAllowed({ NODE_ENV: 'production', DATA_ADAPTER: 'supabase' }, 'supabase'), false);
+  assert.equal(isDemoResetAllowed({ NODE_ENV: 'development', DATA_ADAPTER: 'local' }, 'local'), true);
+  assert.equal(isDemoResetAllowed({ NODE_ENV: 'test' }, 'local'), true);
+});
+
+test('demo banner and Switch link hide when NEXT_PUBLIC_DEMO_MODE=false', async () => {
+  assert.equal(isDemoBannerVisible({ NEXT_PUBLIC_DEMO_MODE: 'false' }), false);
+  assert.equal(isDemoBannerVisible({ NEXT_PUBLIC_DEMO_MODE: 'FALSE' }), false);
+  assert.equal(isDemoBannerVisible({ NEXT_PUBLIC_DEMO_MODE: 'true' }), true);
+  assert.equal(isDemoBannerVisible({}), true);
+
+  const bannerSource = await readFile(new URL('../components/layout/demo-banner.tsx', import.meta.url), 'utf8');
+  assert.match(bannerSource, /isDemoBannerVisible\(\{\s*NEXT_PUBLIC_DEMO_MODE:\s*process\.env\.NEXT_PUBLIC_DEMO_MODE\s*\}\)/);
+  assert.match(bannerSource, />[\s\r\n]*Switch[\s\r\n]*<\/Link>/);
+
+  const landingSource = await readFile(new URL('../app/page.tsx', import.meta.url), 'utf8');
+  assert.match(landingSource, /isDemoResetAllowed\(\{\s*NODE_ENV:\s*process\.env\.NODE_ENV\s*\},\s*snapshot\.adapter\)/);
+  assert.match(landingSource, /\{canResetDemo && \(/);
 });

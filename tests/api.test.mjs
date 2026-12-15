@@ -2797,6 +2797,20 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
   assert.equal(crossTenantRead.status, 200);
   assert.equal(crossTenantRead.data.tables.length, 0, 'restaurant A must not return restaurant B table data');
 
+  const ownerALogin = await api('POST', '/api/auth/login', {
+    username: 'owner-a@example.test',
+    password: 'owner-a-secret',
+  });
+  assert.equal(ownerALogin.status, 200, JSON.stringify(ownerALogin.data));
+  const ownerASetCookies =
+    typeof ownerALogin.headers.getSetCookie === 'function'
+      ? ownerALogin.headers.getSetCookie()
+      : [ownerALogin.headers.get('set-cookie') ?? ''];
+  const ownerACookie = ownerASetCookies.map((value) => value.split(';')[0]).filter(Boolean).join('; ');
+  const ownerResetBlocked = await api('POST', '/api/mutations', { type: 'RESET' }, ownerACookie);
+  assert.equal(ownerResetBlocked.status, 403, 'owner RESET must be rejected under DATA_ADAPTER=supabase');
+  assert.equal(ownerResetBlocked.data?.error?.code, 'FORBIDDEN_DEMO_ACTION');
+
   const stopped = new Promise((resolve) => server.once('exit', resolve));
   server.kill();
   await stopped;
@@ -2856,6 +2870,16 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
   assert.equal(managerSession.data.authMode, 'supabase');
   assert.equal(managerSession.data.session.role, 'manager');
   assert.equal((await api('GET', '/api/tables/qr', undefined, managerCookie)).status, 200);
+  assert.equal(
+    (await api('POST', '/api/mutations', { type: 'RESET' }, managerCookie)).status,
+    403,
+    'manager RESET must be rejected under DATA_ADAPTER=supabase',
+  );
+  assert.equal(
+    (await api('POST', '/api/mutations', { type: 'RESET' })).status,
+    403,
+    'guest RESET must be rejected under DATA_ADAPTER=supabase',
+  );
 
   const crossTenantLogin = await api('POST', '/api/auth/login', {
     username: 'owner-a@example.test',
@@ -2874,6 +2898,11 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
       : [kitchenLogin.headers.get('set-cookie') ?? ''];
   const kitchenCookie = kitchenSetCookies[0].split(';')[0];
   assert.equal((await api('GET', '/api/tables/qr', undefined, kitchenCookie)).status, 403);
+  assert.equal(
+    (await api('POST', '/api/mutations', { type: 'RESET' }, kitchenCookie)).status,
+    403,
+    'kitchen RESET must be rejected under DATA_ADAPTER=supabase',
+  );
 
   const logout = await api('POST', '/api/auth/logout', undefined, managerCookie);
   assert.equal(logout.status, 200);
