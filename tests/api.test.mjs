@@ -1653,6 +1653,76 @@ test('payment simulator endpoints return 404 when TF_DEMO_AUTH is off', async ()
   await resetState();
 });
 
+test('CLOSE_SESSION rejects unpaid tables unless manager or owner passes forceReason (min 5 chars)', async () => {
+  await resetState();
+  const order1 = await placeTestOrder(12);
+  await advanceToServed(order1.id);
+
+  const deniedNoReason = await mutateAs('manager', { type: 'CLOSE_SESSION', sessionId: order1.sessionId });
+  assert.equal(deniedNoReason.status, 409);
+  assert.equal(deniedNoReason.data.error.code, 'CONFLICT');
+
+  const deniedShort = await mutateAs('owner', {
+    type: 'CLOSE_SESSION',
+    sessionId: order1.sessionId,
+    forceReason: ' ab ',
+  });
+  assert.equal(deniedShort.status, 400);
+  assert.equal(deniedShort.data.error.code, 'VALIDATION_ERROR');
+
+  const deniedKitchen = await mutateAs('kitchen', {
+    type: 'CLOSE_SESSION',
+    sessionId: order1.sessionId,
+    forceReason: 'Guest walked out without paying',
+  });
+  assert.equal(deniedKitchen.status, 403);
+
+  const stillOpen = (await state()).sessions.find((entry) => entry.id === order1.sessionId);
+  assert.equal(stillOpen.status, 'open');
+
+  const forcedByManager = await mutateAs('manager', {
+    type: 'CLOSE_SESSION',
+    sessionId: order1.sessionId,
+    forceReason: 'Guest settled directly at counter',
+  });
+  assert.equal(forcedByManager.status, 200, JSON.stringify(forcedByManager.data));
+  const closedSession1 = forcedByManager.data.sessions.find((entry) => entry.id === order1.sessionId);
+  assert.equal(closedSession1.status, 'closed');
+  assert.equal(closedSession1.forceClosedReason, 'Guest settled directly at counter');
+  assert.equal(closedSession1.forceClosedAmountPaise, order1.totalPaise);
+  const event1 = forcedByManager.data.notifications.find(
+    (entry) => entry.event === 'session_force_closed' && entry.id === `session-force-close:${order1.sessionId}`,
+  );
+  assert.ok(event1, 'force-close must be logged as an event');
+  assert.match(event1.body, /Guest settled directly at counter/);
+
+  const order2 = await placeTestOrder(13);
+  await advanceToServed(order2.id);
+  const forcedByOwner = await mutateAs('owner', {
+    type: 'CLOSE_SESSION',
+    sessionId: order2.sessionId,
+    forceReason: 'Owner comped walkout',
+  });
+  assert.equal(forcedByOwner.status, 200, JSON.stringify(forcedByOwner.data));
+  assert.ok(
+    forcedByOwner.data.notifications.some(
+      (entry) => entry.event === 'session_force_closed' && entry.id === `session-force-close:${order2.sessionId}`,
+    ),
+  );
+
+  const order3 = await placeTestOrder(14);
+  await advanceToServed(order3.id);
+  await settleViaCash({ sessionId: order3.sessionId });
+  const closedPaid = await mutateAs('manager', { type: 'CLOSE_SESSION', sessionId: order3.sessionId });
+  assert.equal(closedPaid.status, 200, JSON.stringify(closedPaid.data));
+  assert.ok(
+    !closedPaid.data.notifications.some(
+      (entry) => entry.id === `session-force-close:${order3.sessionId}`,
+    ),
+  );
+  await resetState();
+});
+
 test('simultaneous multi-table ordering across 16 tables avoids duplicates and cross-table leakage', async () => {
   await resetState();
   const tableNumbers = Array.from({ length: 16 }, (_, index) => index + 1);
