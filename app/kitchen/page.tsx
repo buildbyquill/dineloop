@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { BellOff, BellRing, CheckCircle2, Clock3, Loader2, LogOut, Utensils } from 'lucide-react';
+import { BellOff, BellRing, CheckCircle2, Clock3, LayoutGrid, Loader2, LogOut, Utensils } from 'lucide-react';
 import { NotificationBell } from '@/components/admin/notification-bell';
 import { Logo } from '@/components/brand/logo';
 import { useTableFlow } from '@/components/providers/snapshot-provider';
@@ -160,6 +160,11 @@ export default function KitchenPage() {
             >
               {sound ? <BellRing size={15} /> : <BellOff size={15} />} Sound {sound ? 'on' : 'off'}
             </button>
+            {(role === 'owner' || role === 'manager') && (
+              <Link href="/admin" className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-white/15 px-3 py-2 text-xs font-semibold text-kitchen-secondary transition-colors hover:text-kitchen-text sm:min-h-11 sm:text-sm">
+                <LayoutGrid size={14} /> <span className="hidden sm:inline">Admin</span>
+              </Link>
+            )}
             <Link href="/" className="inline-flex min-h-10 items-center rounded-xl border border-white/15 px-3 py-2 text-xs font-semibold text-kitchen-secondary transition-colors hover:text-kitchen-text sm:min-h-11 sm:text-sm">
               Home
             </Link>

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   ChartNoAxesCombined,
+  ChefHat,
   LayoutDashboard,
   LayoutGrid,
   LogOut,
@@ -83,13 +84,17 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               <RoleBadge role={staff?.role ?? role} />
             </div>
             <ThemeToggle compact />
+            <Link href="/kitchen" className="tf-btn-secondary min-h-9 px-2.5 py-1.5 text-xs sm:px-3">
+              <ChefHat size={14} aria-hidden="true" />
+              <span className="hidden sm:inline">Kitchen</span>
+            </Link>
             <button
               type="button"
               onClick={() => void signOut().then(() => { router.replace('/login'); router.refresh(); })}
               className="tf-btn-secondary min-h-9 px-2.5 py-1.5 text-xs sm:px-3"
             >
               <LogOut size={14} aria-hidden="true" />
-              Sign out
+              <span className="hidden sm:inline">Sign out</span>
             </button>
           </div>
         </div>
