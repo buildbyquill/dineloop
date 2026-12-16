@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { BellOff, BellRing, CheckCircle2, Clock3, Loader2, LogOut, Utensils } from 'lucide-react';
 import { NotificationBell } from '@/components/admin/notification-bell';
 import { Logo } from '@/components/brand/logo';
@@ -31,6 +32,7 @@ function stageClass(status: OrderStatus) {
 }
 
 export default function KitchenPage() {
+  const router = useRouter();
   const { snapshot, mutate, setRole, role, signOut } = useTableFlow();
   const { pushToast } = useToast();
   const [filter, setFilter] = useState<Filter>('active');
@@ -163,7 +165,7 @@ export default function KitchenPage() {
             </Link>
             <button
               type="button"
-              onClick={() => void signOut().then(() => { window.location.href = '/login'; })}
+              onClick={() => void signOut().then(() => { router.replace('/login'); router.refresh(); })}
               aria-label="Sign out"
               className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-white/15 px-3 py-2 text-xs font-semibold text-kitchen-secondary transition-colors hover:text-kitchen-text sm:min-h-11 sm:text-sm"
             >

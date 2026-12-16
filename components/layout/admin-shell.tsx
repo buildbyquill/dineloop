@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   ChartNoAxesCombined,
   LayoutDashboard,
@@ -37,6 +37,7 @@ const nav = [
 
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { snapshot, role, staff, signOut } = useTableFlow();
   const openRequests = (snapshot?.assistance ?? []).filter((entry) => entry.status !== 'resolved').length;
   const readyOrders = (snapshot?.orders ?? []).filter((entry) => entry.status === 'ready').length;
@@ -80,7 +81,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             <ThemeToggle compact />
             <button
               type="button"
-              onClick={() => void signOut().then(() => { window.location.href = '/login'; })}
+              onClick={() => void signOut().then(() => { router.replace('/login'); router.refresh(); })}
               className="tf-btn-secondary min-h-9 px-2.5 py-1.5 text-xs sm:px-3"
             >
               Sign out

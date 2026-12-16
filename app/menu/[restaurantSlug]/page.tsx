@@ -244,6 +244,7 @@ function MenuContent() {
             <div className="flex items-center gap-3">
               <div className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-xl border border-line bg-card text-xs font-bold text-forestText">
                 {snapshot.restaurant.logoUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
                   <img src={snapshot.restaurant.logoUrl} alt={`${snapshot.restaurant.name} logo`} className="h-full w-full object-contain p-1" />
                 ) : <span aria-hidden="true">{(snapshot.restaurant.logoText || 'CAFE').slice(0, 4)}</span>}
               </div>

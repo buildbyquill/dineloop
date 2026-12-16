@@ -306,6 +306,7 @@ export default function SetupPage() {
                 <div>
                   <div className="flex h-44 items-center justify-center overflow-hidden rounded-card border border-line bg-card">
                     {logoUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
                       <img src={logoUrl} alt="Uploaded café logo" className="h-full w-full object-contain p-3" />
                     ) : (
                       <span className="text-2xl font-bold tracking-widest text-forestText">{profile.logoText.slice(0, 4) || 'LOGO'}</span>
