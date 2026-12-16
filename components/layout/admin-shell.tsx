@@ -15,8 +15,10 @@ import {
   UserCog,
 } from 'lucide-react';
 import { NotificationBell } from '@/components/admin/notification-bell';
+import { Logo } from '@/components/brand/logo';
 import { useTableFlow } from '@/components/providers/snapshot-provider';
 import { ThemeToggle } from '@/components/layout/theme-toggle';
+import { isDemoEntryAllowed } from '@/lib/auth/demo-mode';
 import { cn } from '@/lib/utils';
 import type { Role } from '@/lib/domain/types';
 
@@ -47,14 +49,12 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       <header className="no-print sticky top-0 z-30 border-b border-line bg-card/95 backdrop-blur-sm">
         <div className="mx-auto flex max-w-[1500px] items-center justify-between gap-2 px-4 py-3 md:px-6">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-forest text-sm font-bold tracking-wider text-white">
-              {snapshot?.restaurant.logoUrl ? (
-                <img src={snapshot.restaurant.logoUrl} alt={`${snapshot.restaurant.name} logo`} className="h-full w-full object-contain p-1" />
-              ) : (snapshot?.restaurant.logoText ?? 'DL').slice(0, 3)}
-            </div>
+            <Link href="/admin" className="shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest/40" aria-label="DineLoop admin home">
+              <Logo variant="mark" theme="auto" size={40} />
+            </Link>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="truncate text-sm font-bold tracking-tight text-ink">DineLoop Admin</span>
+                <span className="truncate text-sm font-bold tracking-tight text-ink">Admin</span>
                 {attentionCount > 0 && (
                   <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-terracotta px-1.5 text-[10px] font-bold text-white md:hidden">
                     {attentionCount}
@@ -65,9 +65,14 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <span className="hidden rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-muted lg:inline">
-              {snapshot?.adapter === 'supabase' ? 'Supabase connected' : 'Local store'}
-            </span>
+            {isDemoEntryAllowed({
+              NODE_ENV: process.env.NODE_ENV,
+              NEXT_PUBLIC_DEMO_MODE: process.env.NEXT_PUBLIC_DEMO_MODE,
+            }) && (
+              <span className="hidden rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-muted lg:inline">
+                {snapshot?.adapter === 'supabase' ? 'Supabase connected' : 'Local store'}
+              </span>
+            )}
             <NotificationBell role={role} />
             <div className="hidden sm:block">
               <RoleBadge role={staff?.role ?? role} />

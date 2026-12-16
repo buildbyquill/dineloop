@@ -4,8 +4,10 @@ import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { LockKeyhole, LogIn } from 'lucide-react';
+import { Logo } from '@/components/brand/logo';
 import { Button } from '@/components/ui/button';
 import { Input, Label } from '@/components/ui/input';
+import { sanitizeNextPath } from '@/lib/auth/redirect';
 
 interface SessionInfo {
   authenticated: boolean;
@@ -14,15 +16,11 @@ interface SessionInfo {
   authMode: 'local' | 'supabase';
 }
 
-function safeNext(value: string | null) {
-  if (value && value.startsWith('/') && !value.startsWith('//')) return value;
-  return '/admin';
-}
-
 function LoginContent() {
   const router = useRouter();
   const params = useSearchParams();
-  const next = safeNext(params.get('next'));
+  const requestedNext = sanitizeNextPath(params.get('next'));
+  const demoNext = requestedNext ?? '/admin';
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -44,14 +42,15 @@ function LoginContent() {
       const response = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, password, next: requestedNext }),
       });
       const data = await response.json().catch(() => null);
       if (!response.ok) {
         setError(data?.error?.message ?? 'Sign-in failed. Check your details and try again.');
         return;
       }
-      router.replace(next);
+      const target = typeof data?.redirectTo === 'string' ? data.redirectTo : '/admin';
+      router.replace(target);
       router.refresh();
     } catch {
       setError('Sign-in failed. Check your connection and try again.');
@@ -63,6 +62,11 @@ function LoginContent() {
   return (
     <main className="flex min-h-screen items-center justify-center bg-surface px-4 py-10">
       <div className="w-full max-w-md">
+        <div className="mb-6 flex justify-center">
+          <Link href="/" className="rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest/40" aria-label="DineLoop home">
+            <Logo variant="wordmark" theme="auto" size={40} priority />
+          </Link>
+        </div>
         <div className="rounded-card border border-line bg-card p-6 shadow-card">
           <div className="flex items-center gap-3">
             <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-forest text-white">
@@ -70,7 +74,7 @@ function LoginContent() {
             </span>
             <div>
               <h1 className="text-lg font-semibold text-ink">Staff sign-in</h1>
-              <p className="text-xs text-muted">DineLoop admin and kitchen</p>
+              <p className="text-xs text-muted">Admin and kitchen access</p>
             </div>
           </div>
 
@@ -122,7 +126,7 @@ function LoginContent() {
                 owner / demo-owner-pass · manager / demo-manager-pass · kitchen / demo-kitchen-pass
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
-                <a className="tf-btn-secondary px-3 py-1.5" href={`/api/auth/demo-login?role=manager&next=${encodeURIComponent(next)}`}>
+                <a className="tf-btn-secondary px-3 py-1.5" href={`/api/auth/demo-login?role=manager&next=${encodeURIComponent(demoNext)}`}>
                   Continue as manager
                 </a>
                 <a className="tf-btn-secondary px-3 py-1.5" href={`/api/auth/demo-login?role=kitchen&next=${encodeURIComponent('/kitchen')}`}>
@@ -134,10 +138,10 @@ function LoginContent() {
           )}
 
           <div className="mt-5 flex items-center justify-between text-xs text-muted">
-            <Link href="/" className="font-semibold text-forestText underline underline-offset-2">Back to demo home</Link>
-            <Link href="/menu/olive-kitchen?table=7" className="font-semibold text-forestText underline underline-offset-2">
-              Customer menu
+            <Link href={info?.demoMode ? '/demo' : '/'} className="font-semibold text-forestText underline underline-offset-2">
+              {info?.demoMode ? 'Back to demo home' : 'Back to home'}
             </Link>
+            <span>Scan a current table QR code to order</span>
           </div>
         </div>
       </div>

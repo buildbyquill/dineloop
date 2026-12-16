@@ -7,7 +7,8 @@
  * Every record created by this run is tagged with a unique marker and removed
  * afterwards; nothing else in the tenant snapshot is touched.
  *
- * Usage: node scripts/smoke.mjs --base-url https://dineloop.example.workers.dev
+ * Usage: node scripts/smoke.mjs --base-url https://cafe.example.com \
+ *          --credentials .local/<slug>-credentials.txt
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,10 +26,12 @@ const marker = `smoke-${new Date().toISOString().replace(/[^0-9]/g, '').slice(0,
 const guestToken = `smoke_${crypto.randomBytes(16).toString('base64url')}`;
 const skipCleanup = Boolean(args.skipCleanup);
 
+const credentialsFile = String(args.credentials ?? process.env.TF_CAFE_CREDENTIALS ?? path.join(process.cwd(), '.local', 'staff-credentials.txt'));
+
 function readCredentials() {
-  const file = path.join(process.cwd(), '.local', 'staff-credentials.txt');
+  const file = credentialsFile;
   if (!fs.existsSync(file)) {
-    throw new Error('Missing .local/staff-credentials.txt. Run scripts/provision-restaurant.mjs first.');
+    throw new Error(`Missing ${path.relative(process.cwd(), file)}. Run scripts/new-cafe.mjs (or provision-restaurant.mjs) first.`);
   }
   const accounts = {};
   for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {

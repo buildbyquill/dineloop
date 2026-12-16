@@ -5,9 +5,11 @@ import { readFile } from 'node:fs/promises';
 import {
   isDemoAuthenticationAllowed,
   isDemoBannerVisible,
+  isDemoEntryAllowed,
   isDemoResetAllowed,
   isPaymentSimulatorAllowed,
 } from '../lib/auth/demo-mode.ts';
+import { resolvePostLoginRedirect } from '../lib/auth/redirect.ts';
 import { consumeSharedLoginAttempt } from '../lib/auth/shared-rate-limit.ts';
 import { verifyMiddlewareSessionToken } from '../lib/auth/session-token.ts';
 
@@ -104,19 +106,47 @@ test('demo reset is disallowed in production or when DATA_ADAPTER=supabase', () 
   assert.equal(isDemoResetAllowed({ NODE_ENV: 'test' }, 'local'), true);
 });
 
-test('demo banner and Switch link hide when NEXT_PUBLIC_DEMO_MODE=false', async () => {
-  assert.equal(isDemoBannerVisible({ NEXT_PUBLIC_DEMO_MODE: 'false' }), false);
-  assert.equal(isDemoBannerVisible({ NEXT_PUBLIC_DEMO_MODE: 'FALSE' }), false);
-  assert.equal(isDemoBannerVisible({ NEXT_PUBLIC_DEMO_MODE: 'true' }), true);
-  assert.equal(isDemoBannerVisible({}), true);
+test('demo banner, /demo entry, and Switch link are hidden in production and when NEXT_PUBLIC_DEMO_MODE is not true', async () => {
+  assert.equal(isDemoEntryAllowed({ NODE_ENV: 'production', NEXT_PUBLIC_DEMO_MODE: 'true' }), false);
+  assert.equal(isDemoEntryAllowed({ NODE_ENV: 'development', NEXT_PUBLIC_DEMO_MODE: 'false' }), false);
+  assert.equal(isDemoEntryAllowed({ NODE_ENV: 'development' }), false);
+  assert.equal(isDemoEntryAllowed({ NODE_ENV: 'development', NEXT_PUBLIC_DEMO_MODE: 'true' }), true);
+
+  assert.equal(isDemoBannerVisible({ NODE_ENV: 'production', NEXT_PUBLIC_DEMO_MODE: 'true' }), false);
+  assert.equal(isDemoBannerVisible({ NODE_ENV: 'development', NEXT_PUBLIC_DEMO_MODE: 'false' }), false);
+  assert.equal(isDemoBannerVisible({ NODE_ENV: 'development', NEXT_PUBLIC_DEMO_MODE: 'FALSE' }), false);
+  assert.equal(isDemoBannerVisible({ NODE_ENV: 'development', NEXT_PUBLIC_DEMO_MODE: 'true' }), true);
+  assert.equal(isDemoBannerVisible({ NODE_ENV: 'development' }), false);
 
   const bannerSource = await readFile(new URL('../components/layout/demo-banner.tsx', import.meta.url), 'utf8');
-  assert.match(bannerSource, /isDemoBannerVisible\(\{\s*NEXT_PUBLIC_DEMO_MODE:\s*process\.env\.NEXT_PUBLIC_DEMO_MODE\s*\}\)/);
-  assert.match(bannerSource, />[\s\r\n]*Switch[\s\r\n]*<\/Link>/);
+  assert.match(bannerSource, /isDemoBannerVisible\(\{[\s\S]*NEXT_PUBLIC_DEMO_MODE:\s*process\.env\.NEXT_PUBLIC_DEMO_MODE[\s\S]*\}\)/);
+  assert.match(bannerSource, /href="\/demo"/);
 
-  const landingSource = await readFile(new URL('../app/page.tsx', import.meta.url), 'utf8');
-  assert.match(landingSource, /isDemoResetAllowed\(\{\s*NODE_ENV:\s*process\.env\.NODE_ENV\s*\},\s*snapshot\.adapter\)/);
-  assert.match(landingSource, /\{canResetDemo && \(/);
+  const demoPageSource = await readFile(new URL('../app/demo/page.tsx', import.meta.url), 'utf8');
+  assert.match(demoPageSource, /isDemoEntryAllowed/);
+  assert.match(demoPageSource, /notFound\(\)/);
+
+  const demoEntrySource = await readFile(new URL('../components/demo/demo-entry-page.tsx', import.meta.url), 'utf8');
+  assert.match(demoEntrySource, /isDemoResetAllowed\(\{\s*NODE_ENV:\s*process\.env\.NODE_ENV\s*\},\s*snapshot\.adapter\)/);
+  assert.match(demoEntrySource, /\{canResetDemo && \(/);
+
+  const rootPageSource = await readFile(new URL('../app/page.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(rootPageSource, /'use client'|"use client"/);
+  assert.doesNotMatch(rootPageSource, /Reset demo data|Sandbox payments|Supabase connected|Current role/);
+
+  const adminShellSource = await readFile(new URL('../components/layout/admin-shell.tsx', import.meta.url), 'utf8');
+  assert.match(adminShellSource, /isDemoEntryAllowed\(\{[\s\S]*NODE_ENV:\s*process\.env\.NODE_ENV[\s\S]*NEXT_PUBLIC_DEMO_MODE:\s*process\.env\.NEXT_PUBLIC_DEMO_MODE[\s\S]*\}\)/);
+});
+
+test('post-sign-in redirects route owner, manager, and kitchen according to setup state', () => {
+  assert.equal(resolvePostLoginRedirect({ role: 'owner', setupCompleted: false }), '/setup');
+  assert.equal(resolvePostLoginRedirect({ role: 'manager', setupCompleted: false }), '/setup');
+  assert.equal(resolvePostLoginRedirect({ role: 'owner', setupCompleted: true }), '/admin');
+  assert.equal(resolvePostLoginRedirect({ role: 'manager', setupCompleted: true }), '/admin');
+  assert.equal(resolvePostLoginRedirect({ role: 'kitchen', setupCompleted: false }), '/kitchen');
+  assert.equal(resolvePostLoginRedirect({ role: 'kitchen', setupCompleted: true }), '/kitchen');
+  assert.equal(resolvePostLoginRedirect({ role: 'kitchen', setupCompleted: true, next: '/admin' }), '/kitchen');
+  assert.equal(resolvePostLoginRedirect({ role: 'manager', setupCompleted: false, next: '/admin/settings' }), '/admin/settings');
 });
 
 test('payment simulator fails closed in production, Supabase, or when TF_DEMO_AUTH=off', async () => {

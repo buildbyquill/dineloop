@@ -370,8 +370,14 @@ export default function AdminTablesPage() {
               </p>
             )}
             <div className="mb-4 hidden print:block">
-              <h2 className="text-lg font-bold text-black">{snapshot.restaurant.name} — Table QR Codes</h2>
-              <p className="text-xs text-neutral-600">Scan to view menu, order and pay at your table.</p>
+              <div className="flex items-center gap-3">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/brand/dineloop-app-icon.png" alt="DineLoop" width={36} height={36} className="h-9 w-9 rounded-lg" />
+                <div>
+                  <h2 className="text-lg font-bold text-black">{snapshot.restaurant.name} — Table QR Codes</h2>
+                  <p className="text-xs text-neutral-600">Scan to view menu, order and pay at your table. Powered by DineLoop.</p>
+                </div>
+              </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 print:grid-cols-3 print:gap-4">
               {toolkit.map((item) => (

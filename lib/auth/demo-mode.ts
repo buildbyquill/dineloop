@@ -16,8 +16,15 @@ export function isDemoResetAllowed(
   );
 }
 
+export function isDemoEntryAllowed(env: Record<string, string | undefined>): boolean {
+  return (
+    env.NODE_ENV !== 'production' &&
+    env.NEXT_PUBLIC_DEMO_MODE?.trim().toLowerCase() === 'true'
+  );
+}
+
 export function isDemoBannerVisible(env: Record<string, string | undefined>): boolean {
-  return env.NEXT_PUBLIC_DEMO_MODE?.trim().toLowerCase() !== 'false';
+  return isDemoEntryAllowed(env);
 }
 
 export function isPaymentSimulatorAllowed(

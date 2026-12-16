@@ -1,5 +1,6 @@
 node_modules/
 .next/
+.next-isolation-*/
 out/
 .open-next/
 .wrangler/
@@ -17,3 +18,7 @@ data/auth-sessions.json
 test-results/
 playwright-report/
 .DS_Store
+
+# Prototype workspaces, not part of Dineloop
+studio flow/
+studioflow/

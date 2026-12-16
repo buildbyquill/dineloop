@@ -2674,6 +2674,74 @@ test('refund endpoint rejects unauthorized staff, unknown intents and unsettled 
   await resetState();
 });
 
+test('post-sign-in redirects and public landing/demo route behavior', async () => {
+  await resetState();
+
+  const ownerIncomplete = await api('POST', '/api/auth/login', STAFF_LOGIN.owner);
+  assert.equal(ownerIncomplete.status, 200);
+  assert.equal(ownerIncomplete.data.redirectTo, '/setup');
+
+  const managerIncomplete = await api('POST', '/api/auth/login', STAFF_LOGIN.manager);
+  assert.equal(managerIncomplete.status, 200);
+  assert.equal(managerIncomplete.data.redirectTo, '/setup');
+
+  const kitchenIncomplete = await api('POST', '/api/auth/login', STAFF_LOGIN.kitchen);
+  assert.equal(kitchenIncomplete.status, 200);
+  assert.equal(kitchenIncomplete.data.redirectTo, '/kitchen');
+
+  const kitchenBlockedAdminNext = await api('POST', '/api/auth/login', {
+    ...STAFF_LOGIN.kitchen,
+    next: '/admin',
+  });
+  assert.equal(kitchenBlockedAdminNext.status, 200);
+  assert.equal(kitchenBlockedAdminNext.data.redirectTo, '/kitchen');
+
+  const landingBefore = await fetch(`${BASE}/`);
+  assert.equal(landingBefore.status, 200);
+  const landingBeforeHtml = await landingBefore.text();
+  assert.match(landingBeforeHtml, /Scan\. Order\. Come back\./);
+  assert.match(landingBeforeHtml, /DineLoop, by Syntex Flow/);
+  assert.doesNotMatch(landingBeforeHtml, /Reset demo data|Sandbox payments only|Supabase connected|Current role:/);
+
+  const demoRoute = await fetch(`${BASE}/demo`);
+  assert.equal(demoRoute.status, 404);
+
+  const savedProfile = await mutate({
+    type: 'UPDATE_RESTAURANT_PROFILE',
+    role: 'owner',
+    profile: {
+      name: 'Kaveri Roasters',
+      slug: 'kaveri-roasters',
+      tagline: 'Filter coffee and warm sourdough.',
+      logoText: 'KAV',
+      address: '42 Church Street, Bengaluru',
+      phone: '+91 80 4111 2244',
+      email: 'hello@kaveri.example',
+      gstin: '',
+    },
+  });
+  assert.equal(savedProfile.status, 200);
+
+  const ownerComplete = await api('POST', '/api/auth/login', STAFF_LOGIN.owner);
+  assert.equal(ownerComplete.status, 200);
+  assert.equal(ownerComplete.data.redirectTo, '/admin');
+
+  const managerComplete = await api('POST', '/api/auth/login', STAFF_LOGIN.manager);
+  assert.equal(managerComplete.status, 200);
+  assert.equal(managerComplete.data.redirectTo, '/admin');
+
+  const kitchenComplete = await api('POST', '/api/auth/login', STAFF_LOGIN.kitchen);
+  assert.equal(kitchenComplete.status, 200);
+  assert.equal(kitchenComplete.data.redirectTo, '/kitchen');
+
+  const landingAfter = await fetch(`${BASE}/`);
+  assert.equal(landingAfter.status, 200);
+  const landingAfterHtml = await landingAfter.text();
+  assert.match(landingAfterHtml, /Kaveri Roasters/);
+
+  await resetState();
+});
+
 test('SupabaseAdapter uses the service role and persists its JSONB snapshot', async () => {
   const snapshotA = await state('manager');
   if (server && server.exitCode === null && server.signalCode === null) {

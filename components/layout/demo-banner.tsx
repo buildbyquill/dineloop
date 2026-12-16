@@ -8,7 +8,12 @@ import { isDemoBannerVisible } from '@/lib/auth/demo-mode';
 
 export function DemoBanner({ compact = false }: { compact?: boolean }) {
   const { snapshot, role, staff } = useTableFlow();
-  if (!isDemoBannerVisible({ NEXT_PUBLIC_DEMO_MODE: process.env.NEXT_PUBLIC_DEMO_MODE })) {
+  if (
+    !isDemoBannerVisible({
+      NODE_ENV: process.env.NODE_ENV,
+      NEXT_PUBLIC_DEMO_MODE: process.env.NEXT_PUBLIC_DEMO_MODE,
+    })
+  ) {
     return null;
   }
   return (
@@ -26,7 +31,7 @@ export function DemoBanner({ compact = false }: { compact?: boolean }) {
         <span aria-hidden="true">·</span>
         <span>{snapshot?.adapter === 'supabase' ? 'Supabase connected' : 'Local demo data'}</span>
         <ThemeToggle compact />
-        <Link href="/" className="font-semibold text-forestText underline underline-offset-2 hover:text-forest">
+        <Link href="/demo" className="font-semibold text-forestText underline underline-offset-2 hover:text-forest">
           Switch
         </Link>
       </span>
