@@ -6,6 +6,7 @@ import {
   ChartNoAxesCombined,
   LayoutDashboard,
   LayoutGrid,
+  LogOut,
   MessageSquareText,
   Palette,
   ReceiptText,
@@ -57,7 +58,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               <div className="flex items-center gap-2">
                 <span className="truncate text-sm font-bold tracking-tight text-ink">Admin</span>
                 {attentionCount > 0 && (
-                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-terracotta px-1.5 text-[10px] font-bold text-white md:hidden">
+                  <span
+                    aria-label={`${attentionCount} items need attention`}
+                    className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-terracotta px-1.5 text-[10px] font-bold text-white md:hidden"
+                  >
                     {attentionCount}
                   </span>
                 )}
@@ -84,6 +88,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               onClick={() => void signOut().then(() => { router.replace('/login'); router.refresh(); })}
               className="tf-btn-secondary min-h-9 px-2.5 py-1.5 text-xs sm:px-3"
             >
+              <LogOut size={14} aria-hidden="true" />
               Sign out
             </button>
           </div>
@@ -91,8 +96,8 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       </header>
 
       <div className="mx-auto flex max-w-[1500px] flex-col md:flex-row">
-        <aside className="no-print border-b border-line bg-card md:w-60 md:shrink-0 md:border-b-0 md:border-r">
-          <nav aria-label="Admin navigation" className="flex gap-1 overflow-x-auto px-3 py-2.5 md:sticky md:top-[65px] md:flex-col md:overflow-visible md:px-3 md:py-5">
+        <aside className="no-print border-b border-line bg-card md:flex md:w-60 md:shrink-0 md:flex-col md:border-b-0 md:border-r">
+          <nav aria-label="Admin navigation" className="flex gap-1 overflow-x-auto px-3 py-2.5 md:sticky md:top-[65px] md:flex-1 md:flex-col md:overflow-visible md:px-3 md:py-5">
             {nav.map((item) => {
               const active = item.href === '/admin' ? pathname === '/admin' : pathname.startsWith(item.href);
               const Icon = item.icon;
@@ -102,9 +107,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-current={active ? 'page' : undefined}
                   className={cn(
                     'flex min-h-10 shrink-0 items-center justify-between gap-2 rounded-xl px-3 py-2 text-sm font-semibold transition-colors',
-                    active ? 'bg-forest text-white shadow-card' : 'text-muted hover:bg-accent/50 hover:text-ink',
+                    active ? 'bg-forest text-white shadow-card' : 'text-muted hover:bg-accent/45 hover:text-ink',
                   )}
                 >
                   <span className="flex items-center gap-2.5">
@@ -129,6 +135,14 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               );
             })}
           </nav>
+          {staff && (
+            <div className="hidden border-t border-line px-4 py-3 md:block">
+              <div className="truncate text-xs font-semibold text-ink">{staff.name}</div>
+              <div className="truncate text-[11px] capitalize text-muted">
+                {staff.role} · {snapshot?.restaurant.name ?? 'Café setup pending'}
+              </div>
+            </div>
+          )}
         </aside>
         <main className="min-w-0 flex-1 p-4 md:p-8">{children}</main>
       </div>

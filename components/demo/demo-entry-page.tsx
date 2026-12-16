@@ -77,11 +77,11 @@ export function DemoEntryPage() {
           </div>
         </div>
 
-        <section className="mt-10 max-w-3xl animate-fade-in">
+        <section className="mt-10 max-w-3xl animate-slide-up-sm">
           <div className="inline-flex items-center gap-2 rounded-full border border-forest/20 bg-accent/80 px-3 py-1.5 text-xs font-semibold text-forestText">
             <QrCode size={14} /> DineLoop · QR Ordering &amp; Live Floor Operations
           </div>
-          <h1 className="mt-4 text-3xl font-semibold leading-tight tracking-tight text-ink sm:text-4xl md:text-5xl">
+          <h1 className="mt-4 font-display text-[clamp(2.1rem,5vw,3.4rem)] font-medium leading-[1.08] tracking-tight text-ink">
             One order. Three views. Calm restaurant operations.
           </h1>
           <p className="mt-4 max-w-2xl text-base leading-relaxed text-muted md:text-lg">
@@ -96,19 +96,19 @@ export function DemoEntryPage() {
             const customerUnavailable = item.role === 'customer' && !menuHref;
             const content = (
               <>
-                <div className={`mb-4 flex h-11 w-11 items-center justify-center rounded-xl ${item.accent}`}>
-                  <Icon size={20} />
+                <div className={`mb-5 flex h-12 w-12 items-center justify-center rounded-2xl ${item.accent}`}>
+                  <Icon size={21} />
                 </div>
-                <h2 className="text-base font-semibold text-ink">{item.title}</h2>
+                <h2 className="font-display text-xl font-semibold text-ink">{item.title}</h2>
                 <p className="mt-1 text-sm leading-relaxed text-muted">
                   {customerUnavailable ? 'Scan the current QR code on your table to open its menu.' : item.description}
                 </p>
-                <div className="mt-5 flex items-center gap-1 text-sm font-semibold text-forestText">
+                <div className="mt-auto flex items-center gap-1 pt-5 text-sm font-semibold text-forestText">
                   {customerUnavailable ? 'Use table QR code' : <>Open {item.title.toLowerCase()} <ArrowRight size={15} className="transition-transform group-hover:translate-x-1" /></>}
                 </div>
               </>
             );
-            const className = `rounded-card border border-line bg-card p-5 shadow-card ${
+            const className = `flex min-h-[196px] flex-col rounded-card border border-line bg-card p-5 shadow-card ${
               customerUnavailable ? '' : 'group transition-all duration-150 hover:-translate-y-0.5 hover:border-forest/40 hover:shadow-elevated'
             }`;
 

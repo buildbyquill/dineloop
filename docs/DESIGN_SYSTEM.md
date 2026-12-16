@@ -82,4 +82,11 @@ The light brand `muted` tokens were darkened on 2026-12-16 so all three presets 
 - Local demo mode gets one-click Admin (owner), Manager and Kitchen sign-in buttons.
 - Production/Supabase mode shows staff-email guidance only; no credentials are shipped in the client bundle.
 - Sign-out now uses Next.js routing in admin and kitchen shells.
+- Admin navigation marks the current page, exposes the signed-in staff member, and uses a clearer attention badge.
+- Overview KPI cards use a quiet accent rule, icon chip and display numerals for faster scanning.
+- Demo entry cards use display type, consistent heights and aligned calls to action.
 - `muted` tokens in all light brand presets meet AA.
+
+## 7. Screenshot coverage
+
+`docs/design/` holds 375px and 1440px captures in light and dark for the sign-in, landing and admin overview screens. The demo entry screen is only available with a local demo store, so it was not captured against the current Supabase-backed development configuration.
