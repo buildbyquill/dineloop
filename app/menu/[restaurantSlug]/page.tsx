@@ -7,7 +7,7 @@ import { Bell, Clock3, Gift, PauseCircle, Plus, Search, ShoppingBag, Sparkles, U
 import { DemoBanner } from '@/components/layout/demo-banner';
 import { PoweredByDineLoop } from '@/components/brand/logo';
 import { useTableFlow } from '@/components/providers/snapshot-provider';
-import { useCart } from '@/components/providers/cart-provider';
+import { guestCartScope, useCart } from '@/components/providers/cart-provider';
 import { useToast } from '@/components/providers/toast-provider';
 import { AssistancePanel } from '@/components/customer/assistance-panel';
 import { ItemModal } from '@/components/customer/item-modal';
@@ -27,7 +27,7 @@ function MenuContent() {
   const params = useSearchParams();
   const router = useRouter();
   const { snapshot, tableNumber, setTableNumber, mutate } = useTableFlow();
-  const { lines, addLine } = useCart();
+  const { lines, addLine, setCartScope } = useCart();
   const { pushToast } = useToast();
   const guestToken = useGuestToken();
   const [search, setSearch] = useState('');
@@ -42,6 +42,17 @@ function MenuContent() {
   const rawTableParam = params.get('table');
   const queryTable = rawTableParam ? Number(rawTableParam) : 0;
   const queryItem = params.get('item');
+  const activeCartScope = guestCartScope({
+    restaurantId: snapshot?.restaurant.id,
+    table: rawTableParam,
+    token: params.get('k'),
+    mode: params.get('mode'),
+    guestToken,
+  });
+
+  useEffect(() => {
+    setCartScope(activeCartScope);
+  }, [activeCartScope, setCartScope]);
 
   useEffect(() => {
     if (Number.isInteger(queryTable) && queryTable > 0) setTableNumber(queryTable);

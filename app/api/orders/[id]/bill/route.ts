@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getAdapter } from '@/lib/data';
 import { getStaffSession } from '@/lib/auth';
+import { deriveGuestPaymentState } from '@/lib/domain/payment-status';
 import { orderBill, sessionBill } from '@/lib/domain/rules';
 import { errorResponse } from '@/lib/server/respond';
 import { assertGuestPaymentTargetScope, assertTableQrScope, customerScopeFromRequest } from '@/lib/server/scope';
@@ -43,6 +44,11 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         order.sessionId ? intent.sessionId === order.sessionId : intent.orderIds.includes(order.id),
       )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const payment = deriveGuestPaymentState({
+      amountPaise: bill.amountPaise,
+      orders: bill.orders,
+      latestIntent: intents[0] ?? null,
+    });
 
     return NextResponse.json(
       {
@@ -51,6 +57,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         tableId: order.tableId,
         fulfilmentMode: order.fulfilmentMode ?? 'table',
         latestIntent: intents[0] ?? null,
+        payment,
       },
       { headers: { 'Cache-Control': 'no-store' } },
     );

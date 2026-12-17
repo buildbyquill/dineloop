@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import {
@@ -14,7 +14,8 @@ import { LoyaltyCard } from '@/components/customer/loyalty-card';
 import { ReviewPrompt } from '@/components/customer/review-prompt';
 import { EmptyState, Money, PageSkeleton, StatusBadge } from '@/components/shared/ui-bits';
 import { Button } from '@/components/ui/button';
-import { useGuestToken } from '@/lib/guest';
+import { useGuestToken, newRequestId } from '@/lib/guest';
+import { deriveGuestPaymentState, type GuestPaymentState } from '@/lib/domain/payment-status';
 import type { PaymentStatus } from '@/lib/domain/types';
 import { formatDate, formatINR, formatTime } from '@/lib/utils';
 
@@ -79,6 +80,8 @@ type SessionBill = {
   status: string;
   tableId: string;
   latestIntent: { id: string; status: string; gateway: string; amountPaise: number } | null;
+  /** Server-authoritative state; the browser must not override this. */
+  payment?: GuestPaymentState;
 };
 
 type InvoicePreview = {
@@ -100,6 +103,15 @@ function BillContent() {
   const [invoice, setInvoice] = useState<InvoicePreview | null>(null);
   const [payError, setPayError] = useState<string | null>(null);
   const [payNotice, setPayNotice] = useState<string | null>(null);
+  const paymentKeyRef = useRef('');
+
+  const currentPaymentKey = useCallback(() => {
+    if (!paymentKeyRef.current) paymentKeyRef.current = newRequestId('pay');
+    return paymentKeyRef.current;
+  }, []);
+  const resetPaymentKey = useCallback(() => {
+    paymentKeyRef.current = '';
+  }, []);
 
   const order = snapshot?.orders.find((entry) => entry.id === params.orderId);
 
@@ -189,15 +201,11 @@ function BillContent() {
   const hasOpenCreatedIntent = latestIntent?.status === 'created';
   const allPaid = displayAmount === 0 && sessionOrders.length > 0 && sessionOrders.every((o) => o.paymentStatus === 'paid');
 
-  const sessionPaymentStatus: PaymentStatus = allPaid
-    ? 'paid'
-    : cashPending
-      ? 'cash_pending'
-      : isPendingVerification || unpaidOrders.some((o) => o.paymentStatus === 'pending')
-        ? 'pending'
-        : unpaidOrders.length > 0 && unpaidOrders.every((o) => o.paymentStatus === 'failed')
-          ? 'failed'
-          : 'unpaid';
+  // The badge/CTA gate comes from the bill endpoint, not from a stale browser guess.
+  const payment: GuestPaymentState =
+    sessionBill?.payment ??
+    deriveGuestPaymentState({ amountPaise: displayAmount, orders: sessionOrders, latestIntent });
+  const sessionPaymentStatus: PaymentStatus = payment.status;
 
   async function refreshStatus() {
     setBusy('refresh');
@@ -220,6 +228,7 @@ function BillContent() {
         setPayError(data?.error?.message ?? 'Could not release the active payment session.');
       } else {
         setIntentId(null);
+        resetPaymentKey();
         setPayNotice('Previous unsubmitted checkout cleared. You can now choose a tip and pay again.');
       }
     } catch {
@@ -358,7 +367,9 @@ function BillContent() {
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (guestToken) headers['x-guest-token'] = guestToken;
-      const targetBody = order!.sessionId ? { sessionId: order!.sessionId, tipPaise } : { orderId: order!.id, tipPaise };
+      const targetBody = order!.sessionId
+        ? { sessionId: order!.sessionId, tipPaise, requestId: currentPaymentKey() }
+        : { orderId: order!.id, tipPaise, requestId: currentPaymentKey() };
       const res = await fetch('/api/payments/intent', {
         method: 'POST',
         headers,
@@ -386,9 +397,13 @@ function BillContent() {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (guestToken) headers['x-guest-token'] = guestToken;
     if (!targetIntent || latestIntent?.status === 'failed' || latestIntent?.status === 'cancelled') {
+      // A failed/cancelled attempt is a new checkout; do not replay its key.
+      resetPaymentKey();
       setBusy('intent');
       try {
-        const targetBody = order!.sessionId ? { sessionId: order!.sessionId, tipPaise } : { orderId: order!.id, tipPaise };
+        const targetBody = order!.sessionId
+        ? { sessionId: order!.sessionId, tipPaise, requestId: currentPaymentKey() }
+        : { orderId: order!.id, tipPaise, requestId: currentPaymentKey() };
         const res = await fetch('/api/payments/intent', {
           method: 'POST',
           headers,
@@ -576,7 +591,7 @@ function BillContent() {
                 <button
                   key={percent}
                   disabled={busy !== null}
-                  onClick={() => { setTipPercent(percent); setCustomTip(''); setIntentId(null); }}
+                  onClick={() => { setTipPercent(percent); setCustomTip(''); setIntentId(null); resetPaymentKey(); }}
                   className={`min-h-10 rounded-xl border px-4 text-sm font-semibold ${tipPercent === percent && !customTip ? 'border-forest bg-forest text-white' : 'border-line bg-card text-ink'}`}
                 >
                   {percent === 0 ? 'No tip' : `${percent}%`}
@@ -585,7 +600,7 @@ function BillContent() {
             </div>
             <div className="mt-3">
               <label className="tf-label" htmlFor="custom-tip">Or enter an amount (₹)</label>
-              <input id="custom-tip" type="number" min="0" step="1" disabled={busy !== null} value={customTip} onChange={(event) => { setCustomTip(event.target.value); setTipPercent(0); setIntentId(null); }} className="tf-input max-w-40" placeholder="0" />
+              <input id="custom-tip" type="number" min="0" step="1" disabled={busy !== null} value={customTip} onChange={(event) => { setCustomTip(event.target.value); setTipPercent(0); setIntentId(null); resetPaymentKey(); }} className="tf-input max-w-40" placeholder="0" />
             </div>
           </div>
         )}
@@ -620,6 +635,9 @@ function BillContent() {
               </div>
             )}
 
+            {!allPaid && payment.message && (
+              <p className="mt-3 rounded-xl bg-card px-3 py-2 text-xs text-[#7a551c]">{payment.message}</p>
+            )}
             {payNotice && <p className="mt-3 rounded-xl bg-forest/10 px-3 py-2 text-sm text-forestText">{payNotice}</p>}
             {payError && <p role="alert" className="mt-3 rounded-xl bg-terracotta/10 px-3 py-2 text-sm text-terracotta">{payError}</p>}
 
@@ -678,7 +696,7 @@ function BillContent() {
               </div>
             ) : configuredProvider === 'razorpay_sandbox' ? (
               <div className="mt-4 flex flex-wrap items-center gap-2">
-                <Button onClick={() => void payWithRazorpay()} disabled={busy !== null || billTotal < 100}>
+                <Button onClick={() => void payWithRazorpay()} disabled={busy !== null || billTotal < 100 || !payment.canPay}>
                   {busy === 'intent' || busy === 'razorpay' || busy === 'verifying' ? (
                     <Loader2 size={16} className="animate-spin" />
                   ) : (
@@ -700,10 +718,10 @@ function BillContent() {
               </div>
             ) : (
               <div className="mt-4 grid gap-2 sm:grid-cols-2">
-                <Button onClick={() => void simulate('success')} disabled={busy !== null}>
+                <Button onClick={() => void simulate('success')} disabled={busy !== null || !payment.canPay}>
                   <CheckCircle2 size={16} /> {busy === 'success' || busy === 'intent' ? 'Processing…' : latestIntent?.status === 'failed' ? 'Retry (simulate success)' : 'Simulate success'}
                 </Button>
-                <Button variant="secondary" onClick={() => void simulate('failure')} disabled={busy !== null}>
+                <Button variant="secondary" onClick={() => void simulate('failure')} disabled={busy !== null || !payment.canPay}>
                   <CircleAlert size={16} /> {busy === 'failure' ? 'Processing…' : 'Simulate failure'}
                 </Button>
               </div>
@@ -711,7 +729,7 @@ function BillContent() {
 
             {!cashPending && !isPendingVerification && snapshot.restaurant.settings.payments.cashEnabled && (
               <div className="mt-4 border-t border-line pt-3">
-                <Button variant="secondary" onClick={() => void requestCashPayment()} disabled={busy !== null}>
+                <Button variant="secondary" onClick={() => void requestCashPayment()} disabled={busy !== null || !payment.canPay}>
                   <Banknote size={16} /> {busy === 'cash' ? 'Requesting…' : 'Pay cash at reception'}
                 </Button>
                 <p className="mt-1.5 text-xs text-[#7a551c]">

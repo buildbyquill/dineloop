@@ -4,12 +4,17 @@ import { useEffect, useState } from 'react';
 
 const GUEST_KEY = 'tf_guest_token';
 
-function newToken() {
+/** Short opaque idempotency key for client-submitted orders and checkouts. */
+export function newRequestId(prefix: string): string {
   const random =
     typeof globalThis.crypto?.randomUUID === 'function'
       ? globalThis.crypto.randomUUID()
       : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-  return `guest_${random}`.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 120);
+  return `${prefix}_${random}`.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 120);
+}
+
+function newToken() {
+  return newRequestId('guest');
 }
 
 /**

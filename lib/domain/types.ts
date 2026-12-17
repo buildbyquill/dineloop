@@ -249,6 +249,8 @@ export interface Order {
   loyaltyRewardCode?: string | null;
   /** Optional anonymous device token used for guest loyalty progress. Never an account. */
   guestToken?: string;
+  /** Client-generated idempotency key so a retried submit cannot create a second order. */
+  requestId?: string;
   orderNumber: number;
   status: OrderStatus;
   paymentStatus: PaymentStatus;
@@ -333,6 +335,8 @@ export interface PaymentIntent {
   receiptNumber: string;
   processedEventIds: string[];
   checkoutKeyId?: string;
+  /** Client-generated key; a repeated checkout request returns the same live intent. */
+  idempotencyKey?: string;
   /** Total refunded against this intent, in paise (never exceeds amountPaise). */
   refundedPaise?: number;
   refunds?: PaymentRefund[];

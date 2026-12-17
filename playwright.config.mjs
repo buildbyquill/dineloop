@@ -22,7 +22,8 @@ export default defineConfig({
       ...process.env,
       NEXT_TELEMETRY_DISABLED: '1',
       // Keep the browser suite on the demo adapter even when `.env.local`
-      // points the app at the live Supabase project.
+      // points the app at the live Supabase project. Keep QR fallback off so
+      // guest tests must use the current table token.
       DATA_ADAPTER: 'local',
       TF_DEMO_AUTH: 'off',
     },

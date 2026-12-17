@@ -26,10 +26,32 @@ import { cn, elapsedMinutes, formatINR, formatTime } from '@/lib/utils';
 const steps: Array<{ status: OrderStatus; title: string; description: string }> = [
   { status: 'new', title: 'Order received', description: "We've received your order." },
   { status: 'preparing', title: 'Preparing', description: 'The kitchen is preparing your items.' },
-  { status: 'ready', title: 'Ready', description: 'Your food is ready. Confirm when it reaches your table.' },
+  { status: 'ready', title: 'Ready', description: 'The kitchen has finished preparing your order.' },
+  { status: 'served', title: 'Served', description: 'Staff marked it at your table. Confirm when you have it.' },
   { status: 'received', title: 'Received', description: 'You confirmed that your order reached the table.' },
-  { status: 'closed', title: 'Finished', description: 'Your order is complete.' },
+  { status: 'closed', title: 'Finished', description: 'Staff closed the order. Thanks for dining with us.' },
 ];
+
+/** How far the guest timeline is complete for each persisted order status. */
+const completedStepsByStatus: Record<OrderStatus, number> = {
+  new: 0,
+  preparing: 0,
+  ready: 1,
+  served: 2,
+  received: 4,
+  closed: 5,
+  cancelled: -1,
+};
+
+const progressByStatus: Record<OrderStatus, number> = {
+  new: 10,
+  preparing: 35,
+  ready: 60,
+  served: 80,
+  received: 95,
+  closed: 100,
+  cancelled: 0,
+};
 
 type BillPreview = SessionBillPreview & {
   status: 'open' | 'closed';
@@ -131,15 +153,14 @@ function OrderTrackingContent() {
   const tableTokenQuery = search.get('k') ? `&k=${encodeURIComponent(search.get('k')!)}` : '';
   const navQuery = tableQuery ? `?table=${tableQuery}${tableTokenQuery}` : `?mode=${order.fulfilmentMode ?? 'counter'}`;
   const justPlaced = search.get('placed') === '1';
-  const currentIndex = order.status === 'cancelled'
-    ? -1
-    : order.status === 'served'
-      ? steps.findIndex((step) => step.status === 'ready')
-      : steps.findIndex((step) => step.status === order.status);
-  const activeIndex = order.status === 'served' ? -1 : currentIndex;
+  const completedSteps = completedStepsByStatus[order.status] ?? -1;
+  const activeIndex =
+    order.status === 'closed' || order.status === 'cancelled'
+      ? -1
+      : Math.min(completedSteps + 1, steps.length - 1);
   const elapsed = elapsedMinutes(order.createdAt, order.closedAt ?? null);
   const copy = etaCopy(order, eta);
-  const progress = order.status === 'cancelled' ? 0 : ['ready', 'served', 'received', 'closed'].includes(order.status) ? 100 : (eta?.percent ?? 0);
+  const progress = progressByStatus[order.status] ?? 0;
   const sessionOrders = order.sessionId
     ? snapshot.orders
         .filter((entry) => entry.sessionId === order.sessionId && entry.status !== 'cancelled')
@@ -303,10 +324,16 @@ function OrderTrackingContent() {
           ) : (
             <ol className="relative mt-4 space-y-4 sm:mt-5 sm:space-y-6">
               {steps.map((step, index) => {
-                const complete = index <= currentIndex;
+                const complete = index <= completedSteps;
                 const active = index === activeIndex;
                 return (
-                  <li key={step.status} className="flex gap-4">
+                  <li
+                    key={step.status}
+                    data-step={step.status}
+                    data-state={complete ? 'complete' : active ? 'active' : 'upcoming'}
+                    aria-current={active ? 'step' : undefined}
+                    className="flex gap-4"
+                  >
                     <div className="flex flex-col items-center">
                       <span className={cn('flex h-9 w-9 items-center justify-center rounded-full border', complete ? 'border-forest bg-forest text-white' : 'border-line bg-surface text-muted')}>
                         {complete ? <Check size={17} /> : <span className="h-2 w-2 rounded-full bg-current" />}
@@ -316,9 +343,9 @@ function OrderTrackingContent() {
                     <div className={cn('pb-1', active && 'rounded-lg bg-accent/40 px-3 py-1')}>
                       <div className="text-sm font-semibold text-ink">{step.title}</div>
                       <div className="mt-0.5 text-sm text-muted">{step.description}</div>
-                      {active && index < steps.length - 1 && (
+                      {active && (
                         <div className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-forestText">
-                          <Clock3 size={13} /> In progress
+                          <Clock3 size={13} /> {order.status === 'received' ? 'Waiting for staff' : 'In progress'}
                         </div>
                       )}
                     </div>

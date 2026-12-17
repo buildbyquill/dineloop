@@ -275,6 +275,7 @@ export function sanitizeSnapshotForViewer(snapshot: Snapshot, scope: CustomerSco
       receiptNumber: intent.receiptNumber,
       processedEventIds: [],
       checkoutKeyId: intent.checkoutKeyId,
+      idempotencyKey: intent.idempotencyKey,
     }));
 
   const loyaltyActivity = snapshot.loyaltyActivity.filter(

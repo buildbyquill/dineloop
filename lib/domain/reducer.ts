@@ -95,6 +95,8 @@ export type Mutation =
       notes?: string;
       guestToken?: string;
       tableToken?: string;
+      /** Stable per-submit key; retries with the same key return the original order. */
+      requestId?: string;
     }
   | { type: 'TRANSITION_ORDER'; role: Role; orderId: string; action: OrderAction; customerId?: string | null; guestToken?: string }
   | { type: 'CONFIRM_ORDER_SERVED'; role: Role; orderId: string }
@@ -157,6 +159,8 @@ export type Mutation =
       /** Server-calculated before gateway order creation; rejects stale/raced amounts. */
       expectedAmountPaise: number;
       checkoutKeyId?: string;
+      /** Stable per-checkout key; retries with the same key replay the live intent. */
+      idempotencyKey?: string;
     }
   | {
       /** Server-only. Must be preceded by verified gateway signature + amount checks. */
@@ -612,6 +616,32 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
 
     case 'PLACE_ORDER': {
       assertCan(mutation.role, 'order:create');
+      const requestedMode: FulfilmentMode =
+        mutation.fulfilmentMode ??
+        (Number.isInteger(mutation.tableNumber) && (mutation.tableNumber ?? 0) > 0
+          ? 'table'
+          : (snapshot.restaurant.fulfilmentModes[0] ?? 'table'));
+      const requestId =
+        typeof mutation.requestId === 'string' && /^[A-Za-z0-9_-]{8,120}$/.test(mutation.requestId.trim())
+          ? mutation.requestId.trim()
+          : '';
+      const guestToken = (mutation.guestToken ?? '').trim().slice(0, 120);
+
+      // A retry after a slow/failed response must never create a second kitchen ticket.
+      // The key is bound to the same guest and fulfilment channel.
+      if (requestId) {
+        const requestedTable = Number.isInteger(mutation.tableNumber)
+          ? snapshot.tables.find((entry) => entry.tableNumber === mutation.tableNumber && entry.active) ?? null
+          : null;
+        const existing = snapshot.orders.find((order) =>
+          order.requestId === requestId &&
+          (order.guestToken ?? '') === guestToken &&
+          (order.fulfilmentMode ?? 'table') === requestedMode &&
+          (mutation.tableNumber == null || order.tableId === requestedTable?.id),
+        );
+        if (existing) return nextVersion(snapshot);
+      }
+
       if (snapshot.restaurant.settings.operations.orderingPaused) {
         throw new DomainError(
           'CONFLICT',
@@ -620,12 +650,6 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
           409,
         );
       }
-
-      const requestedMode: FulfilmentMode =
-        mutation.fulfilmentMode ??
-        (Number.isInteger(mutation.tableNumber) && (mutation.tableNumber ?? 0) > 0
-          ? 'table'
-          : (snapshot.restaurant.fulfilmentModes[0] ?? 'table'));
       if (!snapshot.restaurant.fulfilmentModes.includes(requestedMode)) {
         throw new DomainError(
           'CONFLICT',
@@ -724,7 +748,8 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
         pickupAt,
         isPreorder,
         pickupCode,
-        guestToken: mutation.guestToken?.trim().slice(0, 120) || '',
+        guestToken,
+        requestId,
         orderNumber,
         status: 'new',
         paymentStatus: 'unpaid',
@@ -1883,6 +1908,11 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
         throw new DomainError('VALIDATION_ERROR', 'Tip must be a non-negative amount under ₹1,000.');
       }
       const tipPaise = snapshot.restaurant.settings.tippingEnabled ? mutation.tipPaise : 0;
+      const idempotencyKey =
+        typeof mutation.idempotencyKey === 'string' &&
+        /^[A-Za-z0-9_-]{8,120}$/.test(mutation.idempotencyKey.trim())
+          ? mutation.idempotencyKey.trim()
+          : '';
 
       let resolvedSessionId: string | null = null;
       let resolvedOrderId: string | null = null;
@@ -1913,6 +1943,20 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
         }
       } else {
         throw new DomainError('NOT_FOUND', 'Open table session not found.', 404);
+      }
+
+      // Idempotency wins over every later guard: once this checkout key has a
+      // live intent, a replay must not fail just because the bill is now paid
+      // or because a concurrent attempt created another gateway order.
+      if (idempotencyKey) {
+        const replay = snapshot.paymentIntents.find((intent) =>
+          intent.idempotencyKey === idempotencyKey &&
+          ['created', 'pending', 'succeeded'].includes(intent.status) &&
+          (resolvedSessionId
+            ? intent.sessionId === resolvedSessionId
+            : intent.orderIds.includes(resolvedOrderId ?? '')),
+        );
+        if (replay) return nextVersion(snapshot);
       }
 
       if (!mutation.gatewayOrderId?.trim()) {
@@ -1954,6 +1998,7 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
         receiptNumber: `TF-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 899999)}`,
         processedEventIds: [],
         checkoutKeyId: mutation.checkoutKeyId,
+        idempotencyKey,
       };
       snapshot.paymentIntents.unshift(intent);
       for (const order of payable) order.paymentStatus = 'pending';

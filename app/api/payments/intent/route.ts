@@ -4,11 +4,46 @@ import { getStaffSession } from '@/lib/auth';
 import { isPaymentSimulatorAllowed } from '@/lib/auth/demo-mode';
 import { DomainError, payableOrderForDirectBill, payableSessionOrders } from '@/lib/domain/rules';
 import type { Mutation } from '@/lib/domain/reducer';
+import type { PaymentIntent, Snapshot } from '@/lib/domain/types';
 import { getGateway } from '@/lib/payments/gateway';
 import { errorResponse } from '@/lib/server/respond';
 import { assertGuestPaymentTargetScope, customerScopeFromRequest } from '@/lib/server/scope';
 
 export const dynamic = 'force-dynamic';
+
+/** Reuses one response shape for a new intent and an idempotent replay. */
+function paymentResponse(snapshot: Snapshot, intent: PaymentIntent, replay = false) {
+  const orders = snapshot.orders.filter((order) => intent.orderIds.includes(order.id));
+  const table = orders[0]?.tableId
+    ? snapshot.tables.find((entry) => entry.id === orders[0]?.tableId)
+    : null;
+  const label = table
+    ? `Table ${table.label}`
+    : orders[0]?.fulfilmentMode === 'pickup'
+      ? `Pickup ${orders[0]?.pickupCode ?? `#${orders[0]?.orderNumber}`}`
+      : `Counter ${orders[0]?.pickupCode ?? `#${orders[0]?.orderNumber ?? ''}`}`;
+
+  return {
+    intent,
+    intentId: intent.id,
+    amountPaise: intent.amountPaise,
+    outstandingPaise: intent.amountPaise,
+    orderNumbers: orders.map((order) => order.orderNumber),
+    gateway: intent.gateway,
+    simulator: intent.gateway === 'local_simulator',
+    replay,
+    checkout: {
+      orderId: intent.gatewayOrderId,
+      keyId: intent.checkoutKeyId ?? '',
+      amountPaise: intent.amountPaise,
+      currency: 'INR',
+      name: snapshot.restaurant.name,
+      description: `${label} · ${orders.map((order) => `#${order.orderNumber}`).join(', ')}`,
+      image: snapshot.restaurant.logoUrl || undefined,
+      theme: { color: snapshot.restaurant.theme.primary },
+    },
+  };
+}
 
 /**
  * Creates a sandbox gateway order server-side. Supports both open table
@@ -20,9 +55,14 @@ export async function POST(request: Request) {
       sessionId?: string | null;
       orderId?: string | null;
       tipPaise?: number;
+      requestId?: string;
     } | null;
     const rawSessionId = typeof body?.sessionId === 'string' && body.sessionId.trim() ? body.sessionId.trim() : null;
     const rawOrderId = typeof body?.orderId === 'string' && body.orderId.trim() ? body.orderId.trim() : null;
+    const idempotencyKey =
+      typeof body?.requestId === 'string' && /^[A-Za-z0-9_-]{8,120}$/.test(body.requestId.trim())
+        ? body.requestId.trim()
+        : '';
     if (!rawSessionId && !rawOrderId) {
       throw new DomainError('VALIDATION_ERROR', 'A table session or order is required.');
     }
@@ -81,6 +121,25 @@ export async function POST(request: Request) {
       }
     }
 
+    // Replay before touching the gateway: a retried request must not create a
+    // second Razorpay order or reserve the same bill twice.
+    if (idempotencyKey) {
+      // Match by key + target only. Recomputing the amount from the current
+      // outstanding orders would stop replaying once the intent is settled.
+      const existing = snapshot.paymentIntents.find((intent) =>
+        intent.idempotencyKey === idempotencyKey &&
+        ['created', 'pending', 'succeeded'].includes(intent.status) &&
+        (resolvedSessionId
+          ? intent.sessionId === resolvedSessionId
+          : intent.orderIds.includes(resolvedOrderId ?? '')),
+      );
+      if (existing) {
+        return NextResponse.json(paymentResponse(snapshot, existing, true), {
+          headers: { 'Cache-Control': 'no-store' },
+        });
+      }
+    }
+
     if (payable.length === 0) {
       throw new DomainError('CONFLICT', 'This bill is settled or already has a payment in progress.', 409);
     }
@@ -111,42 +170,28 @@ export async function POST(request: Request) {
       gatewayOrderId: created.id,
       expectedAmountPaise: amountPaise,
       checkoutKeyId: created.keyId,
+      idempotencyKey,
     };
     const updated = await adapter.apply(mutation);
-    const intent = updated.paymentIntents.find((entry) => entry.gatewayOrderId === created.id && entry.status === 'created');
+    // A concurrent retry can win the replay guard before this request commits;
+    // resolve by key first so neither caller reports a false gateway error.
+    const intent =
+      (idempotencyKey
+        ? updated.paymentIntents.find(
+            (entry) =>
+              entry.idempotencyKey === idempotencyKey &&
+              ['created', 'pending', 'succeeded'].includes(entry.status) &&
+              (resolvedSessionId
+                ? entry.sessionId === resolvedSessionId
+                : entry.orderIds.includes(resolvedOrderId ?? '')),
+          )
+        : null) ??
+      updated.paymentIntents.find((entry) => entry.gatewayOrderId === created.id && entry.status === 'created');
     if (!intent) throw new DomainError('PAYMENT_GATEWAY_ERROR', 'Payment request could not be saved.', 502);
 
-    const table = payable[0]?.tableId
-      ? snapshot.tables.find((entry) => entry.id === payable[0].tableId)
-      : null;
-    const label = table
-      ? `Table ${table.label}`
-      : payable[0]?.fulfilmentMode === 'pickup'
-        ? `Pickup ${payable[0].pickupCode ?? `#${payable[0].orderNumber}`}`
-        : `Counter ${payable[0]?.pickupCode ?? `#${payable[0]?.orderNumber ?? ''}`}`;
-
-    return NextResponse.json(
-      {
-        intent,
-        intentId: intent.id,
-        amountPaise: intent.amountPaise,
-        outstandingPaise: intent.amountPaise,
-        orderNumbers: payable.map((order) => order.orderNumber),
-        gateway: gateway.kind,
-        simulator: gateway.kind === 'local_simulator',
-        checkout: {
-          orderId: created.id,
-          keyId: created.keyId,
-          amountPaise: intent.amountPaise,
-          currency: 'INR',
-          name: snapshot.restaurant.name,
-          description: `${label} · ${payable.map((order) => `#${order.orderNumber}`).join(', ')}`,
-          image: snapshot.restaurant.logoUrl || undefined,
-          theme: { color: snapshot.restaurant.theme.primary },
-        },
-      },
-      { headers: { 'Cache-Control': 'no-store' } },
-    );
+    return NextResponse.json(paymentResponse(snapshot, intent), {
+      headers: { 'Cache-Control': 'no-store' },
+    });
   } catch (error) {
     return errorResponse(error);
   }

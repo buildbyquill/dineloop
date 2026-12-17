@@ -7,7 +7,21 @@ const VIEWPORTS = [
   { name: 'laptop-1366', width: 1366, height: 768 },
   { name: 'desktop-1920', width: 1920, height: 1080 },
 ];
-let tableUrls = {};
+
+const OWNER_PASSWORD = process.env.TF_SEED_OWNER_PASSWORD || 'demo-owner-pass';
+const MANAGER_PASSWORD = process.env.TF_SEED_MANAGER_PASSWORD || 'demo-manager-pass';
+const KITCHEN_PASSWORD = process.env.TF_SEED_KITCHEN_PASSWORD || 'demo-kitchen-pass';
+
+const RESTAURANT_PROFILE = {
+  name: 'The Olive Kitchen',
+  slug: 'olive-kitchen',
+  tagline: 'Warm food, unhurried moments.',
+  logoText: 'OLIVE',
+  address: '18 Olive Street, Indiranagar, Bengaluru',
+  phone: '+91 80 4111 2244',
+  email: 'hello@olivekitchen.example',
+  gstin: '',
+};
 
 async function loginAs(page, username, password, expectedPath) {
   await page.goto(`/login?next=${encodeURIComponent(expectedPath)}`);
@@ -20,44 +34,62 @@ async function loginAs(page, username, password, expectedPath) {
   });
 }
 
+async function loginRequest(request, username) {
+  const password = username === 'owner'
+    ? OWNER_PASSWORD
+    : username === 'manager'
+      ? MANAGER_PASSWORD
+      : KITCHEN_PASSWORD;
+  const response = await request.post('/api/auth/login', {
+    data: { username, password },
+  });
+  expect(response.ok(), `staff login failed for ${username}`).toBeTruthy();
+}
+
+async function resetState(request) {
+  await loginRequest(request, 'owner');
+  const response = await request.post('/api/mutations', { data: { type: 'RESET' } });
+  expect(response.ok(), 'RESET failed').toBeTruthy();
+}
+
+async function completeSetup(request) {
+  await loginRequest(request, 'owner');
+  const response = await request.post('/api/mutations', {
+    data: { type: 'UPDATE_RESTAURANT_PROFILE', profile: RESTAURANT_PROFILE },
+  });
+  expect(response.ok(), 'restaurant setup failed').toBeTruthy();
+}
+
+async function qrUrls(request) {
+  const response = await request.get('/api/tables/qr');
+  expect(response.ok(), 'QR fetch failed').toBeTruthy();
+  const data = await response.json();
+  return Object.fromEntries(
+    data.items.map((item) => {
+      const url = new URL(item.url);
+      return [item.tableNumber, `${url.pathname}${url.search}`];
+    }),
+  );
+}
+
+async function prepareVenue(request) {
+  await completeSetup(request);
+  return qrUrls(request);
+}
+
+function tableSearch(url) {
+  return new URL(url, 'http://localhost').search;
+}
+
 test.describe('DineLoop Browser E2E & Responsive Verification', () => {
-  test.beforeAll(async ({ request }) => {
-    const login = await request.post('/api/auth/login', {
-      data: {
-        username: 'owner',
-        password: process.env.TF_SEED_OWNER_PASSWORD || 'demo-owner-pass',
-      },
-    });
-    expect(login.ok()).toBeTruthy();
-    const qrResponse = await request.get('/api/tables/qr');
-    expect(qrResponse.ok()).toBeTruthy();
-    const qrData = await qrResponse.json();
-    tableUrls = Object.fromEntries(
-      qrData.items.map((item) => {
-        const url = new URL(item.url);
-        return [item.tableNumber, `${url.pathname}${url.search}`];
-      }),
-    );
-    // These handlers are validated before they touch any state, so an empty
-    // payload compiles the route and returns 400. Warming them here keeps the
-    // first real checkout from spending most of an assertion timeout on
-    // Next.js dev-mode route compilation (observed at ~10s per route).
-    await request.post('/api/payments/intent', { data: {} });
-    await request.post('/api/payments/simulate', { data: {} });
+  test.beforeEach(async ({ request }) => {
+    // Every test starts from the same seed: fresh setup state and fresh QR tokens.
+    await resetState(request);
   });
 
-  test.afterAll(async ({ request }) => {
-    await request.post('/api/auth/login', {
-      data: {
-        username: 'owner',
-        password: process.env.TF_SEED_OWNER_PASSWORD || 'demo-owner-pass',
-      },
-    });
-    await request.post('/api/mutations', { data: { type: 'RESET' } });
-  });
-
-  test('responsive layout has zero horizontal overflow across 375px–1920px viewports', async ({ page }) => {
-    const routes = ['/', `/menu/olive-kitchen${new URL(tableUrls[7], 'http://localhost').search}`, `/cart${new URL(tableUrls[7], 'http://localhost').search}`, '/login'];
+  test('responsive layout has zero horizontal overflow across 375px–1920px viewports', async ({ page, request }) => {
+    const tableUrls = await prepareVenue(request);
+    const routes = ['/', `/menu/olive-kitchen${tableSearch(tableUrls[7])}`, `/cart${tableSearch(tableUrls[7])}`, '/login'];
     for (const vp of VIEWPORTS) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       for (const route of routes) {
@@ -78,45 +110,33 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
       // Incomplete setup: owner -> /setup
       await page.goto('/login');
       await page.fill('input[name="username"]', 'owner');
-      await page.fill('input[name="password"]', process.env.TF_SEED_OWNER_PASSWORD || 'demo-owner-pass');
+      await page.fill('input[name="password"]', OWNER_PASSWORD);
       await page.click('button[type="submit"]');
       await page.waitForURL((url) => url.pathname === '/setup', { timeout: 45_000 });
 
       // Incomplete setup: manager -> /setup
       await page.goto('/login');
       await page.fill('input[name="username"]', 'manager');
-      await page.fill('input[name="password"]', process.env.TF_SEED_MANAGER_PASSWORD || 'demo-manager-pass');
+      await page.fill('input[name="password"]', MANAGER_PASSWORD);
       await page.click('button[type="submit"]');
       await page.waitForURL((url) => url.pathname === '/setup', { timeout: 45_000 });
 
       // Kitchen -> /kitchen
       await page.goto('/login');
       await page.fill('input[name="username"]', 'kitchen');
-      await page.fill('input[name="password"]', process.env.TF_SEED_KITCHEN_PASSWORD || 'demo-kitchen-pass');
+      await page.fill('input[name="password"]', KITCHEN_PASSWORD);
       await page.click('button[type="submit"]');
       await page.waitForURL((url) => url.pathname === '/kitchen', { timeout: 45_000 });
 
       // Mark setup completed via owner mutation
       const ownerLogin = await page.request.post('/api/auth/login', {
-        data: {
-          username: 'owner',
-          password: process.env.TF_SEED_OWNER_PASSWORD || 'demo-owner-pass',
-        },
+        data: { username: 'owner', password: OWNER_PASSWORD },
       });
       expect(ownerLogin.ok()).toBeTruthy();
       const setupSave = await page.request.post('/api/mutations', {
         data: {
           type: 'UPDATE_RESTAURANT_PROFILE',
-          profile: {
-            name: 'The Olive Kitchen',
-            slug: 'olive-kitchen',
-            tagline: 'Warm food, unhurried moments.',
-            logoText: 'OLIVE',
-            address: '18 Olive Street, Indiranagar, Bengaluru',
-            phone: '+91 80 4111 2244',
-            email: 'hello@olivekitchen.example',
-            gstin: '',
-          },
+          profile: RESTAURANT_PROFILE,
         },
       });
       expect(setupSave.ok()).toBeTruthy();
@@ -124,14 +144,14 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
       // Completed setup: owner -> /admin
       await page.goto('/login');
       await page.fill('input[name="username"]', 'owner');
-      await page.fill('input[name="password"]', process.env.TF_SEED_OWNER_PASSWORD || 'demo-owner-pass');
+      await page.fill('input[name="password"]', OWNER_PASSWORD);
       await page.click('button[type="submit"]');
       await page.waitForURL((url) => url.pathname === '/admin', { timeout: 45_000 });
 
       // Completed setup: manager -> /admin
       await page.goto('/login');
       await page.fill('input[name="username"]', 'manager');
-      await page.fill('input[name="password"]', process.env.TF_SEED_MANAGER_PASSWORD || 'demo-manager-pass');
+      await page.fill('input[name="password"]', MANAGER_PASSWORD);
       await page.click('button[type="submit"]');
       await page.waitForURL((url) => url.pathname === '/admin', { timeout: 45_000 });
 
@@ -139,18 +159,12 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
       await page.goto('/');
       await expect(page.locator('footer')).toContainText('The Olive Kitchen');
     } finally {
-      await page.request.post('/api/auth/login', {
-        data: {
-          username: 'owner',
-          password: process.env.TF_SEED_OWNER_PASSWORD || 'demo-owner-pass',
-        },
-      });
-      await page.request.post('/api/mutations', { data: { type: 'RESET' } });
       await context.close();
     }
   });
 
-  test('Table 9 requires its current QR and accepts orders from its valid QR URL', async ({ page }) => {
+  test('Table 9 requires its current QR and accepts orders from its valid QR URL', async ({ page, request }) => {
+    const tableUrls = await prepareVenue(request);
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Scan. Order. Come back.' })).toBeVisible();
     await expect(page.getByText('Guest? Scan the QR code on your table.')).toBeVisible();
@@ -169,14 +183,15 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.getByRole('dialog').getByRole('button', { name: /Add to cart/i }).click();
 
-    await page.goto(`/cart${new URL(tableUrls[9], 'http://localhost').search}`);
+    await page.goto(`/cart${tableSearch(tableUrls[9])}`);
     await expect(page.getByRole('heading', { name: 'Your cart' })).toBeVisible();
     await page.getByRole('button', { name: 'Place order' }).click();
     await page.waitForURL(/\/orders\/.+\?table=9&k=[^&]+&placed=1/, { timeout: 20_000 });
   });
 
-  test('complete guest order -> kitchen -> not yet -> admin serve -> customer receive -> cash confirm -> review lifecycle', async ({ browser }) => {
+  test('complete guest order -> kitchen -> not yet -> admin serve -> customer receive -> cash confirm -> review lifecycle', async ({ browser, request }) => {
     test.setTimeout(300_000);
+    const tableUrls = await prepareVenue(request);
     const customerContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const kitchenContext = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     const adminContext = await browser.newContext({ viewport: { width: 1366, height: 768 } });
@@ -200,11 +215,7 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
       await customer.getByLabel('Add Margherita Pizza').first().click();
       await expect(customer.getByRole('dialog')).toBeVisible();
 
-      // Select required crust size if present, increase qty to 2, add kitchen note
-      const classicOption = customer.getByRole('dialog').getByRole('button', { name: /Regular/i }).first();
-      if (await classicOption.isVisible().catch(() => false)) {
-        await classicOption.click();
-      }
+      // Margherita has optional add-ons only; increase qty to 2 and add a note.
       await customer.getByLabel('Increase quantity').click();
       await customer.fill('#item-notes', 'Light basil');
       await customer.getByRole('button', { name: /Add to cart/i }).click();
@@ -213,7 +224,7 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
       await expect(customer.getByText(/Added 2 × Margherita Pizza/i)).toBeVisible();
 
       // 2. Cart: edit item line to verify replaceLine fix, add order note, place order
-      await customer.goto(`/cart${new URL(tableUrls[4], 'http://localhost').search}`);
+      await customer.goto(`/cart${tableSearch(tableUrls[4])}`);
       await expect(customer.getByRole('heading', { name: 'Your cart' })).toBeVisible();
       await customer.getByRole('button', { name: 'Edit' }).first().click();
       await expect(customer.getByRole('dialog')).toBeVisible();
@@ -237,7 +248,7 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
       await expect(customer.getByText(`Your ticket is #${orderNum}`)).toBeVisible();
 
       // 3. Kitchen logs in, sees ticket #N with customization note, starts prep -> marks ready
-      await loginAs(kitchen, 'kitchen', process.env.TF_SEED_KITCHEN_PASSWORD || 'demo-kitchen-pass', '/kitchen');
+      await loginAs(kitchen, 'kitchen', KITCHEN_PASSWORD, '/kitchen');
       const ticket = kitchen.locator('article', { hasText: `#${orderNum}` });
       await expect(ticket).toBeVisible();
       await expect(ticket.getByText('Extra crispy crust')).toBeVisible();
@@ -253,12 +264,14 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
       await customer.getByRole('button', { name: 'Not yet' }).click();
       await expect(customer.getByText(/staff have been alerted/i)).toBeVisible();
 
-      await loginAs(admin, 'manager', process.env.TF_SEED_MANAGER_PASSWORD || 'demo-manager-pass', '/admin');
+      await loginAs(admin, 'manager', MANAGER_PASSWORD, '/admin');
       await expect(admin.getByRole('heading', { name: 'Good day, Manager' })).toBeVisible();
 
       // Verify Admin responsive layout at 375px and 768px without horizontal overflow
       for (const vp of [{ width: 375, height: 812 }, { width: 768, height: 1024 }]) {
         await admin.setViewportSize(vp);
+        // Let the responsive layout commit after a desktop -> mobile resize.
+        await admin.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(null))));
         const overflow = await admin.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
         expect(overflow, `Admin overflow at ${vp.width}px`).toBeLessThanOrEqual(1);
       }
@@ -267,13 +280,17 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
       const adminCard = admin.locator('article', { hasText: `Order #${orderNum}` }).filter({ has: admin.getByRole('button', { name: 'Mark served' }) });
       await adminCard.getByRole('button', { name: 'Mark served' }).click();
 
-      // 5. Customer confirms "Yes, I've received it"
+      // 5. Customer confirms "Yes, I've received it"; the tracker fills Ready -> Served -> Received
       await expect(customer.getByText(`Order #${orderNum} — have you received it?`)).toBeVisible();
+      await expect(customer.locator('[data-step="ready"]')).toHaveAttribute('data-state', 'complete');
+      await expect(customer.locator('[data-step="served"]')).toHaveAttribute('data-state', 'active');
       await customer.getByRole('button', { name: /Yes, I've received it/i }).click();
       await expect(customer.getByText(/Received — thank you!/i).first()).toBeVisible();
+      await expect(customer.locator('[data-step="served"]')).toHaveAttribute('data-state', 'complete');
+      await expect(customer.locator('[data-step="received"]')).toHaveAttribute('data-state', 'complete');
 
       // 6. Customer goes to Bill & chooses "Pay cash at reception"
-      await customer.goto(`/bill/${orderId}${new URL(tableUrls[4], 'http://localhost').search}`);
+      await customer.goto(`/bill/${orderId}${tableSearch(tableUrls[4])}`);
       await expect(customer.getByRole('heading', { name: 'Pay for your table' })).toBeVisible();
       await customer.getByRole('button', { name: 'Pay cash at reception' }).click();
       await expect(customer.getByText('Cash payment requested').first()).toBeVisible();
@@ -300,7 +317,8 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
     }
   });
 
-  test('bakery preorder / pickup workflow without a table & admin pickup completion', async ({ browser }) => {
+  test('bakery preorder / pickup workflow without a table & admin pickup completion', async ({ browser, request }) => {
+    await completeSetup(request);
     const adminContext = await browser.newContext({ viewport: { width: 1366, height: 768 } });
     const customerContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const kitchenContext = await browser.newContext({ viewport: { width: 1366, height: 768 } });
@@ -311,7 +329,7 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
 
     try {
       // 1. Configure bakery with pickup & counter fulfilment (no table required)
-      await loginAs(admin, 'manager', process.env.TF_SEED_MANAGER_PASSWORD || 'demo-manager-pass', '/admin/settings');
+      await loginAs(admin, 'manager', MANAGER_PASSWORD, '/admin/settings');
       const res = await admin.request.post('/api/mutations', {
         data: {
           type: 'UPDATE_BUSINESS_PROFILE',
@@ -353,21 +371,27 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
       await expect(customer.getByText('Preorder').first()).toBeVisible();
 
       // 4. Kitchen sees Preorder ticket without table number & marks ready
-      await loginAs(kitchen, 'kitchen', process.env.TF_SEED_KITCHEN_PASSWORD || 'demo-kitchen-pass', '/kitchen');
+      await loginAs(kitchen, 'kitchen', KITCHEN_PASSWORD, '/kitchen');
       const ticket = kitchen.locator('article', { hasText: `#${orderNum}` });
       await expect(ticket).toBeVisible();
       await expect(ticket.getByText('Preorder')).toBeVisible();
       await ticket.getByRole('button', { name: 'Start preparation' }).click();
       await ticket.getByRole('button', { name: 'Mark ready' }).click();
 
-      // 5. Customer confirms pickup handoff & pays via local simulator on standalone order bill
+      // 5. Customer confirms pickup handoff & requests cash payment on standalone order bill
       await expect(customer.getByText(`Order #${orderNum} is ready for pickup`)).toBeVisible();
       await customer.getByRole('button', { name: 'Yes, picked up' }).click();
 
       const orderId = new URL(customer.url()).pathname.split('/').pop();
       await customer.goto(`/bill/${orderId}?mode=pickup`);
       await expect(customer.getByRole('heading', { name: 'Pay for your order' })).toBeVisible();
-      await customer.getByRole('button', { name: 'Simulate success' }).click();
+      await customer.getByRole('button', { name: 'Pay cash at reception' }).click();
+      await expect(customer.getByText('Cash payment requested').first()).toBeVisible();
+
+      // 6. Admin confirms the cash payment for the pickup order
+      await admin.goto('/admin');
+      await expect(admin.getByRole('heading', { name: 'Cash awaiting confirmation' })).toBeVisible();
+      await admin.getByRole('button', { name: 'Confirm cash received' }).first().click();
       await expect(customer.getByRole('heading', { name: 'Payment confirmed' })).toBeVisible();
     } finally {
       await customerContext.close();

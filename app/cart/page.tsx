@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, Minus, PauseCircle, Pencil, Plus, ShoppingCart, Trash2 } from 'lucide-react';
@@ -9,13 +9,13 @@ import { PoweredByDineLoop } from '@/components/brand/logo';
 import { ItemModal } from '@/components/customer/item-modal';
 import { SpecialsStrip } from '@/components/customer/specials-strip';
 import { useTableFlow } from '@/components/providers/snapshot-provider';
-import { useCart } from '@/components/providers/cart-provider';
+import { guestCartScope, useCart } from '@/components/providers/cart-provider';
 import { useToast } from '@/components/providers/toast-provider';
 import { EmptyState, Money, PageSkeleton } from '@/components/shared/ui-bits';
 import { Button } from '@/components/ui/button';
 import { Label, Textarea } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
-import { useGuestToken } from '@/lib/guest';
+import { newRequestId, useGuestToken } from '@/lib/guest';
 import { calculateTotals, FULFILMENT_LABELS, MAX_QUANTITY_PER_ITEM, priceCartLine } from '@/lib/domain/rules';
 import type { CartLine, FulfilmentMode, MenuItem } from '@/lib/domain/types';
 
@@ -32,9 +32,10 @@ function CartContent() {
   const params = useSearchParams();
   const router = useRouter();
   const { snapshot, tableNumber, setTableNumber, mutate, error } = useTableFlow();
-  const { lines, addLine, updateQuantity, removeLine, replaceLine, clear } = useCart();
+  const { lines, addLine, updateQuantity, removeLine, replaceLine, clear, setCartScope, ready: cartReady, scope: cartScope } = useCart();
   const { pushToast } = useToast();
   const guestToken = useGuestToken();
+  const orderRequestId = useRef<string>('');
   const [editing, setEditing] = useState<{ item: MenuItem; line: CartLine } | null>(null);
   const [orderNotes, setOrderNotes] = useState('');
   const [customerName, setCustomerName] = useState('');
@@ -48,6 +49,17 @@ function CartContent() {
   const queryTable = Number(rawTableParam);
   const activeTable = Number.isInteger(queryTable) && queryTable > 0 ? queryTable : tableNumber;
   const rawModeParam = params.get('mode') as FulfilmentMode | null;
+  const activeCartScope = guestCartScope({
+    restaurantId: snapshot?.restaurant.id,
+    table: rawTableParam,
+    token: params.get('k'),
+    mode: rawModeParam,
+    guestToken,
+  });
+
+  useEffect(() => {
+    setCartScope(activeCartScope);
+  }, [activeCartScope, setCartScope]);
 
   const priced = useMemo(() => {
     if (!snapshot) return [];
@@ -69,7 +81,7 @@ function CartContent() {
     );
   }, [priced, snapshot]);
 
-  if (!snapshot) {
+  if (!snapshot || !cartReady || cartScope !== activeCartScope) {
     return (
       <main className="min-h-screen bg-surface">
         <DemoBanner compact />
@@ -119,6 +131,7 @@ function CartContent() {
       pickupAt = checked.iso;
     }
 
+    if (!orderRequestId.current) orderRequestId.current = newRequestId('order');
     setPlacing(true);
     const result = await mutate({
       type: 'PLACE_ORDER',
@@ -132,11 +145,15 @@ function CartContent() {
       lines,
       notes: orderNotes.trim(),
       guestToken: guestToken || undefined,
+      requestId: orderRequestId.current,
     });
     setPlacing(false);
     if (result.ok && result.snapshot) {
-      const order = result.snapshot.orders[0];
+      const order =
+        result.snapshot.orders.find((entry) => entry.requestId === orderRequestId.current) ??
+        result.snapshot.orders[0];
       clear();
+      orderRequestId.current = '';
       setOrderNotes('');
       pushToast({ tone: 'success', title: `Order #${order.orderNumber} sent to kitchen`, description: 'Tracking updates will appear live.' });
       const targetQuery =

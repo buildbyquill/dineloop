@@ -335,6 +335,40 @@ test('seed snapshot contains The Olive Kitchen with tenant fields on owned entit
   assert.equal(snapshot.restaurant.settings.payments.provider, 'none');
 });
 
+test('a retried PLACE_ORDER with the same requestId creates only one order', async () => {
+  await resetState();
+  const requestId = 'order_retry_key_0001';
+  const guestToken = 'guest_order_retry_01';
+  const payload = {
+    type: 'PLACE_ORDER',
+    role: 'customer',
+    tableNumber: 6,
+    guestToken,
+    requestId,
+    lines: [{
+      key: `retry-${requestId}`,
+      menuItemId: 'item_brownie',
+      quantity: 1,
+      options: [],
+      notes: '',
+    }],
+  };
+
+  const first = await mutate(payload);
+  assert.equal(first.status, 200, JSON.stringify(first.data));
+  const orderId = first.data.orders.find((order) => order.requestId === requestId)?.id;
+  assert.ok(orderId, 'the placed order must carry its requestId');
+
+  const retry = await mutate(payload);
+  assert.equal(retry.status, 200, JSON.stringify(retry.data));
+  assert.equal(retry.data.orders.find((order) => order.requestId === requestId)?.id, orderId);
+
+  const current = await state();
+  assert.equal(current.orders.filter((order) => order.requestId === requestId).length, 1);
+  assert.equal(current.notifications.filter((entry) => entry.orderId === orderId && entry.event === 'order_new').length, 1);
+  await resetState();
+});
+
 test('local food illustrations are served as static assets', async () => {
   const image = await api('GET', '/menu/pizza.svg');
   assert.equal(image.status, 200);
@@ -2302,6 +2336,46 @@ test('verified sandbox payment settles the session bill exactly once', async () 
 
   const duplicate = await api('POST', '/api/payments/intent', { sessionId: order.sessionId, tipPaise: 0 });
   assert.equal(duplicate.status, 409);
+  await resetState();
+});
+
+test('a repeated payment request replays one live intent and reports server payment state', async () => {
+  await resetState();
+  await enableSimulator();
+  const order = await placeTestOrder(11, 'guest_payment_retry_01');
+  const requestId = 'pay_retry_key_0001';
+  const payload = { sessionId: order.sessionId, tipPaise: 0, requestId };
+
+  const first = await api('POST', '/api/payments/intent', payload);
+  assert.equal(first.status, 200, JSON.stringify(first.data));
+  const replay = await api('POST', '/api/payments/intent', payload);
+  assert.equal(replay.status, 200, JSON.stringify(replay.data));
+  assert.equal(replay.data.replay, true);
+  assert.equal(replay.data.intentId, first.data.intentId);
+
+  const snapshot = await state();
+  assert.equal(snapshot.paymentIntents.filter((intent) => intent.idempotencyKey === requestId).length, 1);
+
+  const pendingBill = await api('GET', await sessionBillUrl(order.sessionId));
+  assert.equal(pendingBill.status, 200, JSON.stringify(pendingBill.data));
+  assert.equal(pendingBill.data.payment.canPay, false);
+  assert.equal(pendingBill.data.payment.openIntentId, first.data.intentId);
+  assert.equal(pendingBill.data.payment.awaitingConfirmation, false);
+
+  const simulated = await api('POST', '/api/payments/simulate', {
+    intentId: first.data.intentId,
+    outcome: 'success',
+  });
+  assert.equal(simulated.status, 200, JSON.stringify(simulated.data));
+  const paidBill = await api('GET', await sessionBillUrl(order.sessionId));
+  assert.equal(paidBill.data.payment.status, 'paid');
+  assert.equal(paidBill.data.payment.canPay, false);
+
+  // A late duplicate after settlement still returns the original receipt flow.
+  const paidReplay = await api('POST', '/api/payments/intent', payload);
+  assert.equal(paidReplay.status, 200, JSON.stringify(paidReplay.data));
+  assert.equal(paidReplay.data.replay, true);
+  assert.equal(paidReplay.data.intentId, first.data.intentId);
   await resetState();
 });
 
