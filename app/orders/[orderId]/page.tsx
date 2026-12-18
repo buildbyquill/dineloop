@@ -12,6 +12,7 @@ import { useTableFlow } from '@/components/providers/snapshot-provider';
 import { useCart } from '@/components/providers/cart-provider';
 import { useToast } from '@/components/providers/toast-provider';
 import { AssistancePanel } from '@/components/customer/assistance-panel';
+import { GuestVenueHeader } from '@/components/customer/guest-venue-header';
 import { LoyaltyCard } from '@/components/customer/loyalty-card';
 import { ReadyNotification } from '@/components/customer/ready-notification';
 import { EmptyState, Money, PageSkeleton, StatusBadge } from '@/components/shared/ui-bits';
@@ -215,6 +216,12 @@ function OrderTrackingContent() {
     <main className="min-h-screen bg-surface pb-20">
       <DemoBanner compact />
       <div className="mx-auto max-w-2xl px-4 py-6 md:px-6">
+        <GuestVenueHeader
+          name={snapshot.restaurant.name}
+          logoUrl={snapshot.restaurant.logoUrl}
+          caption="Live order tracking"
+          className="mb-5"
+        />
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <div className="flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted">
@@ -272,7 +279,7 @@ function OrderTrackingContent() {
                     entry.id === order.id ? 'border-forest bg-forest text-white' : 'border-line bg-surface text-ink hover:border-forest/40',
                   )}
                 >
-                  #{entry.orderNumber} · {ORDER_LABELS[entry.status]}
+                  #{entry.orderNumber} · {isPaid(entry) ? 'Finished' : ORDER_LABELS[entry.status]}
                 </Link>
               ))}
             </div>
@@ -280,7 +287,7 @@ function OrderTrackingContent() {
           </div>
         )}
 
-        <section className="mt-5 overflow-hidden rounded-card border border-line bg-card sm:mt-6">
+        <section className="mt-5 overflow-hidden rounded-card border border-line bg-card sm:mt-6" aria-label="Live order progress">
           <div className="flex flex-wrap items-center gap-4 p-4 sm:p-5">
             <span className={cn(
               'flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl',
@@ -290,22 +297,33 @@ function OrderTrackingContent() {
               {['ready', 'served', 'received', 'closed'].includes(order.status) ? <CheckCircle2 size={24} /> : <Timer size={24} />}
             </span>
             <div className="min-w-0 flex-1">
-              <div className="text-lg font-semibold text-ink">{copy.title}</div>
-              <div className="mt-0.5 text-sm text-muted">{copy.detail}</div>
+              <h2 className="font-serif text-xl font-semibold leading-tight text-ink sm:text-2xl">{copy.title}</h2>
+              <p className="mt-1 text-sm text-muted">{copy.detail}</p>
             </div>
             {eta && !['ready', 'served', 'received', 'closed', 'cancelled'].includes(order.status) && (
-              <div className="rounded-xl bg-surface px-3 py-2 text-center">
-                <div className="text-xl font-bold text-ink">{eta.remainingMinutes} min</div>
-                <div className="text-[11px] font-semibold uppercase text-muted">remaining</div>
+              <div className="rounded-xl border border-dashed border-line bg-surface/60 px-3 py-2 text-center tabular-nums">
+                <div className="font-serif text-2xl font-semibold text-ink">{eta.remainingMinutes}</div>
+                <div className="text-[11px] text-muted">min remaining</div>
               </div>
             )}
           </div>
-          <div className="h-2 bg-surface">
-            <div className="h-full bg-forest transition-all duration-500" style={{ width: `${progress}%` }} />
-          </div>
-          <div className="flex items-center justify-between gap-2 px-5 py-3 text-xs text-muted">
-            <span className="flex items-center gap-1"><Clock3 size={13} /> Live status · updates automatically</span>
-            <span>{progress}% complete</span>
+          <div className="border-t border-dashed border-line bg-surface/50 px-4 py-3 sm:px-5">
+            <div className="flex items-center justify-between gap-3 text-xs text-muted">
+              <span className="flex items-center gap-1.5"><Clock3 size={13} /> Live status · updates automatically</span>
+              <span className="tabular-nums">
+                {completedStepCount < 0 ? 'Cancelled' : `${Math.min(completedStepCount + 1, steps.length)} of ${steps.length} milestones`}
+              </span>
+            </div>
+            <div
+              className="mt-2 h-1.5 overflow-hidden rounded-full bg-line/60"
+              role="progressbar"
+              aria-label="Order progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progress}
+            >
+              <div className="h-full rounded-full bg-forest transition-all duration-500" style={{ width: `${progress}%` }} />
+            </div>
           </div>
         </section>
 
@@ -335,8 +353,8 @@ function OrderTrackingContent() {
                       </span>
                       {index < steps.length - 1 && <span className={cn('mt-1 h-9 w-px', complete ? 'bg-forest/40' : 'bg-line')} />}
                     </div>
-                    <div className={cn('pb-1', active && 'rounded-lg bg-accent/40 px-3 py-1')}>
-                      <div className="text-sm font-semibold text-ink">{step.title}</div>
+                    <div className={cn('pb-1', active && 'rounded-xl border border-forest/20 bg-accent/40 px-3 py-2')}>
+                      <div className="font-serif text-sm font-semibold text-ink">{step.title}</div>
                       <div className="mt-0.5 text-sm text-muted">{step.description}</div>
                       {active && (
                         <div className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-forestText">

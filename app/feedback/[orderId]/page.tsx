@@ -8,6 +8,7 @@ import { DemoBanner } from '@/components/layout/demo-banner';
 import { PoweredByDineLoop } from '@/components/brand/logo';
 import { useTableFlow } from '@/components/providers/snapshot-provider';
 import { useToast } from '@/components/providers/toast-provider';
+import { GuestVenueHeader } from '@/components/customer/guest-venue-header';
 import { EmptyState, PageSkeleton, StatusBadge } from '@/components/shared/ui-bits';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/input';
@@ -78,11 +79,17 @@ function FeedbackContent() {
     <main className="min-h-screen bg-surface">
       <DemoBanner compact />
       <div className="mx-auto max-w-xl px-4 py-10 md:px-6">
+        <GuestVenueHeader
+          name={snapshot.restaurant.name}
+          logoUrl={snapshot.restaurant.logoUrl}
+          caption={`Order #${order.orderNumber}`}
+          className="mb-5"
+        />
         <div className="rounded-card border border-line bg-card p-6 md:p-8">
           {submitted || existing ? (
             <div className="text-center">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-success/10 text-success"><Check size={22} /></div>
-              <h1 className="mt-4 text-xl font-semibold text-ink">Thank you for your feedback</h1>
+              <h1 className="mt-4 font-serif text-xl font-semibold text-ink">Thank you for your feedback</h1>
               <p className="mt-2 text-sm text-muted">It has been added to the restaurant&apos;s feedback dashboard.</p>
               <div className="mt-5"><Button asChild variant="secondary"><Link href={`/orders/${order.id}?table=${tableQuery}${tableTokenQuery}`}>Back to order</Link></Button></div>
             </div>
@@ -90,40 +97,44 @@ function FeedbackContent() {
             <>
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <div className="text-xs font-semibold uppercase tracking-wide text-muted">Order #{order.orderNumber}</div>
-                  <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">How was your visit?</h1>
+                  <h1 className="font-serif text-2xl font-semibold tracking-tight text-ink">How was your visit?</h1>
                 </div>
                 <StatusBadge status={order.status} />
               </div>
               <p className="mt-2 text-sm text-muted">Your feedback is optional and does not require an account.</p>
 
               <div className="mt-7">
-                <div className="tf-label">Your rating</div>
-                <div className="flex gap-2">
+                <div id="rating-label" className="tf-label normal-case">Your rating</div>
+                <div className="flex flex-wrap gap-1" role="group" aria-labelledby="rating-label">
                   {[1, 2, 3, 4, 5].map((value) => (
                     <button
                       key={value}
                       type="button"
                       onClick={() => { setRating(value); setError(null); }}
                       aria-label={`${value} star${value > 1 ? 's' : ''}`}
-                      className="rounded-xl p-1.5 transition-transform hover:scale-110"
+                      aria-pressed={rating === value}
+                      className="rounded-xl border border-transparent p-1.5 transition-colors hover:border-line"
                     >
                       <Star size={34} className={cn('transition-colors', value <= rating ? 'fill-amber text-amber' : 'text-line hover:text-amber/60')} />
                     </button>
                   ))}
                 </div>
-                {rating > 0 && <p className="mt-2 text-sm font-semibold text-ink">{rating} out of 5 · <span className="font-normal text-muted">{RATING_LABELS[rating]}</span></p>}
+                {rating > 0 && (
+                  <p className="mt-3 font-serif text-lg text-ink" aria-live="polite">
+                    {RATING_LABELS[rating]} <span className="font-sans text-sm text-muted">· {rating} of 5</span>
+                  </p>
+                )}
               </div>
 
               <div className="mt-6">
-                <label className="tf-label" htmlFor="feedback-message">Tell us more <span className="font-normal normal-case">(optional)</span></label>
+                <label className="tf-label normal-case" htmlFor="feedback-message">Tell us more <span className="font-normal">(optional)</span></label>
                 <Textarea id="feedback-message" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="What went well? What could we improve?" maxLength={800} />
               </div>
 
               {error && <p className="mt-4 rounded-xl bg-terracotta/10 px-3 py-2 text-sm text-terracotta">{error}</p>}
 
               {snapshot.restaurant.settings.reviewUrl && rating >= 4 && (
-                <div className="mt-6 rounded-xl border border-line bg-surface/50 p-4 text-sm">
+                <div className="mt-6 rounded-xl border border-dashed border-line bg-surface/50 p-4 text-sm">
                   <p className="font-semibold text-ink">Enjoyed your visit?</p>
                   <p className="mt-1 text-muted">If you&apos;d like, you can also share a public review. It&apos;s completely optional.</p>
                   <Button asChild size="sm" variant="secondary" className="mt-3">
@@ -143,7 +154,7 @@ function FeedbackContent() {
                 <Button asChild variant="ghost"><Link href={`/orders/${order.id}?table=${tableQuery}${tableTokenQuery}`}>Skip</Link></Button>
               </div>
 
-              <div className="mt-8 rounded-xl bg-accent/60 p-4 text-sm text-forestText">
+              <div className="mt-8 rounded-xl border border-dashed border-forest/20 bg-accent/50 p-4 text-sm text-forestText">
                 <strong>Visit rewards:</strong> Paid visits count toward a reward automatically. No account is needed.
               </div>
             </>

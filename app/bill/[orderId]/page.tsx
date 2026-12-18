@@ -10,6 +10,7 @@ import { DemoBanner } from '@/components/layout/demo-banner';
 import { PoweredByDineLoop } from '@/components/brand/logo';
 import { useTableFlow } from '@/components/providers/snapshot-provider';
 import { useToast } from '@/components/providers/toast-provider';
+import { GuestVenueHeader } from '@/components/customer/guest-venue-header';
 import { LoyaltyCard } from '@/components/customer/loyalty-card';
 import { EmptyState, Money, PageSkeleton, StatusBadge } from '@/components/shared/ui-bits';
 import { Button } from '@/components/ui/button';
@@ -511,6 +512,12 @@ function BillContent() {
     <main className="min-h-screen bg-surface pb-20">
       <DemoBanner compact />
       <div className="mx-auto max-w-2xl px-4 py-6 md:px-6">
+        <GuestVenueHeader
+          name={snapshot.restaurant.name}
+          logoUrl={snapshot.restaurant.logoUrl}
+          caption={channelLabel}
+          className="mb-5"
+        />
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <div className="text-xs font-semibold uppercase tracking-wide text-muted">
@@ -524,16 +531,15 @@ function BillContent() {
         </div>
 
         {allPaid && (
-          <section className="mt-5 rounded-card border border-success/30 bg-success/10 p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
+          <section className="mt-5 overflow-hidden rounded-card border border-success/30 bg-success/10">
+            <div className="flex flex-wrap items-start justify-between gap-3 p-5">
               <div className="flex items-start gap-3">
                 <CheckCircle2 className="mt-0.5 text-success" size={20} />
                 <div>
-                  <h2 className="text-base font-semibold text-ink">Payment confirmed</h2>
+                  <h2 className="font-serif text-lg font-semibold text-ink">Payment confirmed</h2>
                   <p className="mt-0.5 text-sm text-muted">
                     {snapshot.restaurant.name}
                     {snapshot.restaurant.gstin ? ` · GSTIN ${snapshot.restaurant.gstin}` : ''}
-                    {paidPayment?.confirmedAt ? ` · ${formatDate(paidPayment.confirmedAt)} at ${formatTime(paidPayment.confirmedAt)}` : ''}
                   </p>
                   {(paidPayment?.receiptNumber || paidPayment?.transactionReference) && (
                     <p className="mt-1 font-mono text-xs font-semibold text-ink">
@@ -553,14 +559,20 @@ function BillContent() {
                 </Button>
               </div>
             </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-dashed border-success/25 bg-card/60 px-5 py-3">
+              <span aria-hidden="true" className="-rotate-2 font-serif text-base font-semibold text-success">Settled in full</span>
+              <span className="text-xs text-muted tabular-nums">
+                {paidPayment?.confirmedAt ? `${formatDate(paidPayment.confirmedAt)} · ${formatTime(paidPayment.confirmedAt)}` : 'Payment recorded'}
+              </span>
+            </div>
           </section>
         )}
 
         {allPaid && (
           <div className="no-print mt-4 grid gap-4">
-            <div role="status" className="flex flex-wrap items-center gap-3 rounded-card border border-forest/25 bg-forest/5 px-4 py-3 text-sm text-forestText">
+            <div role="status" aria-live="polite" className="flex flex-wrap items-center gap-3 rounded-card border border-dashed border-forest/25 bg-forest/5 px-4 py-3 text-sm text-forestText">
               <Loader2 size={16} className="animate-spin" />
-              <span className="font-semibold">Payment complete — opening your review…</span>
+              <span className="font-serif text-sm font-semibold">Settled. Taking you to a quick review…</span>
               <Link href={`/feedback/${order.id}${backSuffix}`} className="text-sm font-semibold underline underline-offset-2">
                 Open review now
               </Link>
@@ -581,7 +593,7 @@ function BillContent() {
                   <span>Order #{sessionOrder.orderNumber}</span>
                   <StatusBadge status={sessionOrder.paymentStatus} kind="payment" />
                 </div>
-                <div className="divide-y divide-line rounded-xl border border-line/60">
+                <div className="divide-y divide-dashed divide-line rounded-xl border border-dashed border-line/70">
                   {sessionOrder.items.map((item) => (
                     <div key={item.id} className="flex justify-between gap-4 px-3 py-2.5 text-sm">
                       <div>
@@ -595,7 +607,7 @@ function BillContent() {
               </div>
             ))}
           </div>
-          <dl className="mt-4 space-y-2 border-t border-line pt-4 text-sm">
+          <dl className="mt-4 space-y-2 border-t border-dashed border-line pt-4 text-sm tabular-nums">
             <div className="flex justify-between text-muted"><dt>Orders total</dt><dd><Money paise={sessionOrders.reduce((s, o) => s + o.totalPaise, 0)} /></dd></div>
             {invoice && invoice.taxBreakup.length > 0 && invoice.taxBreakup.map((tax) => (
               <div key={tax.label} className="flex justify-between text-muted">
@@ -620,6 +632,8 @@ function BillContent() {
               {[0, 5, 10, 15].map((percent) => (
                 <button
                   key={percent}
+                  type="button"
+                  aria-pressed={tipPercent === percent && !customTip}
                   disabled={busy !== null}
                   onClick={() => { setTipPercent(percent); setCustomTip(''); setIntentId(null); resetPaymentKey(); }}
                   className={`min-h-10 rounded-xl border px-4 text-sm font-semibold ${tipPercent === percent && !customTip ? 'border-forest bg-forest text-white' : 'border-line bg-card text-ink'}`}
