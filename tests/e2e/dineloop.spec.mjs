@@ -247,16 +247,23 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
 
       await expect(customer.getByText(`Your ticket is #${orderNum}`)).toBeVisible();
 
-      // 3. Kitchen logs in, sees ticket #N with customization note, starts prep -> marks ready
+      // 3. Kitchen logs in to one board (no filters) and moves the ticket New -> Preparing -> Ready
       await loginAs(kitchen, 'kitchen', KITCHEN_PASSWORD, '/kitchen');
+      await expect(kitchen.getByRole('button', { name: /^Active \(/ })).toHaveCount(0);
+      await expect(kitchen.locator('[data-kitchen-lane="new"]')).toBeVisible();
+      await expect(kitchen.locator('[data-kitchen-lane="preparing"]')).toBeVisible();
+      await expect(kitchen.locator('[data-kitchen-lane="ready"]')).toBeVisible();
+
       const ticket = kitchen.locator('article', { hasText: `#${orderNum}` });
       await expect(ticket).toBeVisible();
       await expect(ticket.getByText('Extra crispy crust')).toBeVisible();
       await expect(ticket.getByText('Table near window')).toBeVisible();
 
       await ticket.getByRole('button', { name: 'Start preparation' }).click();
+      await expect(kitchen.locator('[data-kitchen-lane="preparing"]').locator(`[data-order-number="${orderNum}"]`)).toBeVisible();
       await expect(ticket.getByRole('button', { name: 'Mark ready' })).toBeVisible();
       await ticket.getByRole('button', { name: 'Mark ready' }).click();
+      await expect(kitchen.locator('[data-kitchen-lane="ready"]').locator(`[data-order-number="${orderNum}"]`)).toBeVisible();
       await expect(ticket.getByText('Ready for service')).toBeVisible();
 
       // 4. Customer sees Ready prompt, taps "Not yet", then Admin marks Served

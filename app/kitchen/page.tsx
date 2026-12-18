@@ -11,31 +11,44 @@ import { useToast } from '@/components/providers/toast-provider';
 import type { Order, OrderStatus } from '@/lib/domain/types';
 import { cn, elapsedMinutes, formatTime } from '@/lib/utils';
 
-type Filter = 'active' | 'new' | 'preparing' | 'ready' | 'completed';
+const LANES = [
+  {
+    status: 'new',
+    title: 'New',
+    hint: 'Start when you begin cooking',
+    accent: 'bg-kitchen-new',
+    pill: 'border-kitchen-new/40 bg-kitchen-new/15 text-kitchen-new',
+  },
+  {
+    status: 'preparing',
+    title: 'Preparing',
+    hint: 'Tap ready when the dish is done',
+    accent: 'bg-kitchen-preparing',
+    pill: 'border-kitchen-preparing/40 bg-kitchen-preparing/15 text-kitchen-preparing',
+  },
+  {
+    status: 'ready',
+    title: 'Ready',
+    hint: 'Guest and floor team notified',
+    accent: 'bg-kitchen-ready',
+    pill: 'border-kitchen-ready/40 bg-kitchen-ready/15 text-kitchen-ready',
+  },
+] as const satisfies ReadonlyArray<{
+  status: OrderStatus;
+  title: string;
+  hint: string;
+  accent: string;
+  pill: string;
+}>;
 
-const stageLabel: Record<OrderStatus, string> = {
-  new: 'New',
-  preparing: 'Preparing',
-  ready: 'Ready',
-  served: 'Served',
-  received: 'Received',
-  closed: 'Closed',
-  cancelled: 'Cancelled',
-};
-
-function stageClass(status: OrderStatus) {
-  if (status === 'new') return 'bg-kitchen-new/20 text-kitchen-new border-kitchen-new/40';
-  if (status === 'preparing') return 'bg-kitchen-preparing/20 text-kitchen-preparing border-kitchen-preparing/40';
-  if (status === 'ready') return 'bg-kitchen-ready/20 text-kitchen-ready border-kitchen-ready/40';
-  if (status === 'cancelled') return 'bg-kitchen-error/20 text-kitchen-error border-kitchen-error/40';
-  return 'border-white/15 bg-card/5 text-kitchen-secondary';
+function isActive(status: OrderStatus) {
+  return status === 'new' || status === 'preparing' || status === 'ready';
 }
 
 export default function KitchenPage() {
   const router = useRouter();
   const { snapshot, mutate, setRole, role, signOut } = useTableFlow();
   const { pushToast } = useToast();
-  const [filter, setFilter] = useState<Filter>('active');
   const [sound, setSound] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const previousNewCount = useRef<number | null>(null);
@@ -49,19 +62,21 @@ export default function KitchenPage() {
     setSound(snapshot.restaurant.settings.soundAlertsDefault);
   }, [snapshot]);
 
+  // Oldest tickets first: the cook always works the queue from the top.
   const orders = useMemo(() => {
     if (!snapshot) return [];
-    return [...snapshot.orders].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return [...snapshot.orders].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }, [snapshot]);
 
-  const newCount = orders.filter((order) => order.status === 'new').length;
-  const preparingCount = orders.filter((order) => order.status === 'preparing').length;
-  const readyCount = orders.filter((order) => order.status === 'ready').length;
-  const overdueCount = orders.filter(
-    (order) => ['new', 'preparing'].includes(order.status) && elapsedMinutes(order.createdAt) > order.estimatedMinutes,
+  const activeOrders = orders.filter((order) => isActive(order.status));
+  const newCount = activeOrders.filter((order) => order.status === 'new').length;
+  const preparingCount = activeOrders.filter((order) => order.status === 'preparing').length;
+  const readyCount = activeOrders.filter((order) => order.status === 'ready').length;
+  const overdueCount = activeOrders.filter(
+    (order) => order.status !== 'ready' && elapsedMinutes(order.createdAt) > order.estimatedMinutes,
   ).length;
-  const oldestActiveMinutes = orders
-    .filter((order) => ['new', 'preparing'].includes(order.status))
+  const oldestActiveMinutes = activeOrders
+    .filter((order) => order.status !== 'ready')
     .reduce((oldest, order) => Math.max(oldest, elapsedMinutes(order.createdAt)), 0);
 
   useEffect(() => {
@@ -86,12 +101,6 @@ export default function KitchenPage() {
     }
     previousNewCount.current = newCount;
   }, [newCount, sound]);
-
-  const visible = orders.filter((order) => {
-    if (filter === 'active') return ['new', 'preparing', 'ready'].includes(order.status);
-    if (filter === 'completed') return ['served', 'received', 'closed', 'cancelled'].includes(order.status);
-    return order.status === filter;
-  });
 
   async function transition(order: Order, action: 'start_preparation' | 'mark_ready') {
     setBusyId(order.id);
@@ -123,14 +132,6 @@ export default function KitchenPage() {
     );
   }
 
-  const filters: Array<{ id: Filter; label: string }> = [
-    { id: 'active', label: `Active (${newCount + preparingCount + readyCount})` },
-    { id: 'new', label: `New (${newCount})` },
-    { id: 'preparing', label: `Preparing (${preparingCount})` },
-    { id: 'ready', label: `Ready (${readyCount})` },
-    { id: 'completed', label: 'Completed' },
-  ];
-
   return (
     <main className="min-h-screen bg-kitchen-bg text-kitchen-text">
       <header className="border-b border-white/10 bg-[#121614]">
@@ -145,7 +146,7 @@ export default function KitchenPage() {
                 </span>
               </div>
               <p className="text-xs text-kitchen-secondary sm:text-sm">
-                {snapshot.restaurant.name} · <span className="tabular-nums">{newCount + preparingCount + readyCount}</span> active tickets
+                {snapshot.restaurant.name} · <span className="tabular-nums">{activeOrders.length}</span> active tickets
                 {oldestActiveMinutes > 0 ? <span className="ml-2">· oldest <span className="tabular-nums">{oldestActiveMinutes}</span> min</span> : ''}
                 {overdueCount > 0 ? <span className="ml-2 font-semibold text-kitchen-new">· {overdueCount} overdue</span> : ''}
               </p>
@@ -186,162 +187,163 @@ export default function KitchenPage() {
             New customer ordering is currently paused from Admin. Finish active tickets in the queue below.
           </div>
         )}
-        <div className="flex gap-2 overflow-x-auto pb-2">
-          {filters.map((entry) => (
-            <button
-              key={entry.id}
-              onClick={() => setFilter(entry.id)}
-              className={cn(
-                'min-h-11 shrink-0 rounded-xl border px-4 text-sm font-semibold tabular-nums transition-colors',
-                filter === entry.id
-                  ? 'border-kitchen-preparing bg-kitchen-preparing/20 text-kitchen-preparing'
-                  : 'border-white/10 bg-kitchen-card text-kitchen-secondary hover:border-white/25 hover:text-kitchen-text',
-              )}
-            >
-              {entry.label}
-            </button>
-          ))}
-        </div>
 
-        {visible.length === 0 ? (
+        {activeOrders.length === 0 ? (
           <div className="mt-10 rounded-card border border-dashed border-white/15 bg-kitchen-card/50 p-10 text-center">
             <Utensils className="mx-auto text-kitchen-secondary" size={28} />
-            <h2 className="mt-3 text-lg font-semibold">Nothing in this queue</h2>
-            <p className="mt-1 text-sm text-kitchen-secondary">New orders will appear here automatically.</p>
+            <h2 className="mt-3 text-lg font-semibold">Kitchen is clear</h2>
+            <p className="mt-1 text-sm text-kitchen-secondary">New orders will appear automatically. No buttons to switch.</p>
           </div>
         ) : (
-          <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {visible.map((order) => {
-              const table = order.tableId ? snapshot.tables.find((entry) => entry.id === order.tableId) : null;
-              const channelLabel = table
-                ? `Table ${table.label}`
-                : order.fulfilmentMode === 'pickup'
-                  ? `Pickup ${order.pickupCode || `#${order.orderNumber}`}${order.customerName ? ` · ${order.customerName}` : ''}`
-                  : `Counter ${order.pickupCode || `#${order.orderNumber}`}${order.customerName ? ` · ${order.customerName}` : ''}`;
-              const timerFrom = order.startedPreparingAt ?? order.createdAt;
-              const isOverdue = ['new', 'preparing'].includes(order.status) && elapsedMinutes(order.createdAt) > order.estimatedMinutes;
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {LANES.map((lane) => {
+              const laneOrders = activeOrders.filter((order) => order.status === lane.status);
+              const laneCount = lane.status === 'new' ? newCount : lane.status === 'preparing' ? preparingCount : readyCount;
               return (
-                <article
-                  key={order.id}
-                  data-order-number={order.orderNumber}
-                  data-order-status={order.status}
-                  className={cn(
-                    'flex flex-col overflow-hidden rounded-card border bg-kitchen-card transition-colors',
-                    isOverdue || order.delayed
-                      ? 'border-kitchen-new/55'
-                      : order.status === 'new'
-                        ? 'border-kitchen-new/30'
-                        : order.status === 'preparing'
-                          ? 'border-kitchen-preparing/35'
-                          : 'border-white/10',
-                  )}
+                <section
+                  key={lane.status}
+                  data-kitchen-lane={lane.status}
+                  aria-label={`${lane.title} orders`}
+                  className="flex min-h-[420px] flex-col overflow-hidden rounded-card border border-white/10 bg-kitchen-card/40"
                 >
-                  <div
-                    className={cn(
-                      'h-1.5 w-full',
-                      order.status === 'new'
-                        ? 'bg-kitchen-new'
-                        : order.status === 'preparing'
-                          ? 'bg-kitchen-preparing'
-                          : order.status === 'ready'
-                            ? 'bg-kitchen-ready'
-                            : 'bg-white/10',
-                    )}
-                  />
-                  <div className="flex flex-1 flex-col p-5">
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-2xl font-semibold tabular-nums tracking-tight">#{order.orderNumber}</span>
-                          {order.isComplimentary && (
-                            <span className="rounded-md bg-kitchen-new/20 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-kitchen-new">
-                              Loyalty Reward
-                            </span>
-                          )}
-                          {order.isPreorder && (
-                            <span className="rounded-md bg-kitchen-preparing/25 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-kitchen-preparing">
-                              Preorder
-                            </span>
-                          )}
-                        </div>
-                        <div className="mt-0.5 text-sm text-kitchen-secondary">{channelLabel} · {formatTime(order.createdAt)}</div>
-                        {order.pickupAt && (
-                          <div className="mt-0.5 text-xs font-semibold text-kitchen-preparing">
-                            Pickup target: {new Date(order.pickupAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
-                          </div>
-                        )}
-                      </div>
-                      <div className="flex flex-col items-end gap-1">
-                        <span className={cn('rounded-full border px-2.5 py-1 text-xs font-bold', stageClass(order.status))}>{stageLabel[order.status]}</span>
-                        {isOverdue && (
-                          <span className="rounded-md bg-kitchen-new/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-kitchen-new">
-                            Overdue
-                          </span>
-                        )}
-                      </div>
+                  <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
+                    <div>
+                      <h2 className="flex items-center gap-2 text-base font-semibold">
+                        <span className={cn('h-2.5 w-2.5 rounded-full', lane.accent)} />
+                        {lane.title}
+                      </h2>
+                      <p className="mt-0.5 text-xs text-kitchen-secondary">{lane.hint}</p>
                     </div>
-
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm tabular-nums text-kitchen-secondary">
-                      <span className="flex items-center gap-2">
-                        <Clock3 size={15} /> {elapsedMinutes(timerFrom)} min {order.startedPreparingAt ? 'in prep' : 'waiting'}
-                      </span>
-                      <span className={cn('text-xs font-semibold', isOverdue ? 'text-kitchen-new' : 'text-kitchen-secondary')}>
-                        Target ≈ {order.estimatedMinutes} min
-                      </span>
-                    </div>
-
-                    <div className="mt-4 flex-1 divide-y divide-white/10 border-y border-white/10">
-                      {order.items.map((item) => (
-                        <div key={item.id} className="py-3">
-                          <div className="text-base font-semibold">{item.quantity} × {item.name}</div>
-                          {item.options.length > 0 && <div className="mt-0.5 text-sm text-kitchen-ready">{item.options.map((option) => option.optionName).join(' · ')}</div>}
-                          {item.notes && <div className="mt-1 rounded-lg bg-kitchen-error/15 px-2.5 py-1 text-sm text-kitchen-error">Note: {item.notes}</div>}
-                        </div>
-                      ))}
-                    </div>
-
-                    {order.notes && (
-                      <div className="mt-3 rounded-lg bg-white/5 px-3 py-2 text-sm text-kitchen-text">
-                        <span className="font-semibold text-kitchen-preparing">Order note:</span> {order.notes}
-                      </div>
-                    )}
-
-                    {order.delayed && <div className="mt-3 rounded-lg bg-kitchen-new/15 px-3 py-2 text-sm font-semibold text-kitchen-new">Flagged delayed from Admin</div>}
-
-                    <div className="mt-4 flex gap-2">
-                      {order.status === 'new' && (
-                        <button
-                          onClick={() => void transition(order, 'start_preparation')}
-                          disabled={busyId === order.id}
-                          className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-kitchen-new font-bold text-[#1a150b] transition-opacity hover:opacity-95 disabled:opacity-50"
-                        >
-                          {busyId === order.id && <Loader2 size={16} className="animate-spin" />}
-                          {busyId === order.id ? 'Starting…' : 'Start preparation'}
-                        </button>
-                      )}
-                      {order.status === 'preparing' && (
-                        <button
-                          onClick={() => void transition(order, 'mark_ready')}
-                          disabled={busyId === order.id}
-                          className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-kitchen-ready font-bold text-[#0e1d16] transition-opacity hover:opacity-95 disabled:opacity-50"
-                        >
-                          {busyId === order.id && <Loader2 size={16} className="animate-spin" />}
-                          {busyId === order.id ? 'Updating…' : 'Mark ready'}
-                        </button>
-                      )}
-                      {order.status === 'ready' && (
-                        <div className="flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl border border-kitchen-ready/40 bg-kitchen-ready/10 font-bold text-kitchen-ready">
-                          <CheckCircle2 size={18} /> Ready for service
-                        </div>
-                      )}
-                      {['served', 'received', 'closed', 'cancelled'].includes(order.status) && (
-                        <div className="flex min-h-12 flex-1 items-center justify-center rounded-xl border border-white/10 bg-card/5 text-sm text-kitchen-secondary">
-                          {stageLabel[order.status]}
-                        </div>
-                      )}
-                    </div>
+                    <span className={cn('min-w-[2.25rem] rounded-lg border px-2 py-1 text-center text-sm font-bold tabular-nums', lane.pill)}>
+                      {laneCount}
+                    </span>
                   </div>
-                </article>
+
+                  <div className="flex flex-1 flex-col gap-3 p-3">
+                    {laneOrders.length === 0 ? (
+                      <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-white/10 px-4 py-8 text-center text-sm text-kitchen-secondary">
+                        No {lane.title.toLowerCase()} tickets
+                      </div>
+                    ) : (
+                      laneOrders.map((order) => {
+                        const table = order.tableId ? snapshot.tables.find((entry) => entry.id === order.tableId) : null;
+                        const channelLabel = table
+                          ? `Table ${table.label}`
+                          : order.fulfilmentMode === 'pickup'
+                            ? `Pickup ${order.pickupCode || `#${order.orderNumber}`}${order.customerName ? ` · ${order.customerName}` : ''}`
+                            : `Counter ${order.pickupCode || `#${order.orderNumber}`}${order.customerName ? ` · ${order.customerName}` : ''}`;
+                        const timerFrom = order.status === 'ready'
+                          ? order.readyAt ?? order.createdAt
+                          : order.startedPreparingAt ?? order.createdAt;
+                        const isOverdue = order.status !== 'ready' && elapsedMinutes(order.createdAt) > order.estimatedMinutes;
+                        return (
+                          <article
+                            key={order.id}
+                            data-order-number={order.orderNumber}
+                            data-order-status={order.status}
+                            className={cn(
+                              'rounded-card border bg-kitchen-card p-4',
+                              isOverdue || order.delayed ? 'border-kitchen-new/55' : 'border-white/10',
+                            )}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-xl font-bold tabular-nums tracking-tight">#{order.orderNumber}</span>
+                                  {order.isComplimentary && (
+                                    <span className="rounded-md bg-kitchen-new/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-kitchen-new">
+                                      Reward
+                                    </span>
+                                  )}
+                                  {order.isPreorder && (
+                                    <span className="rounded-md bg-kitchen-preparing/25 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-kitchen-preparing">
+                                      Preorder
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="mt-1 truncate text-sm font-medium">{channelLabel}</p>
+                              </div>
+                              <span className={cn('shrink-0 rounded-md border px-2 py-1 text-[10px] font-bold uppercase tracking-wide', lane.pill)}>
+                                {lane.title}
+                              </span>
+                            </div>
+
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums text-kitchen-secondary">
+                              <span className="flex items-center gap-1.5">
+                                <Clock3 size={14} />
+                                {elapsedMinutes(timerFrom)} min {order.status === 'ready' ? 'ready' : order.startedPreparingAt ? 'in prep' : 'waiting'}
+                              </span>
+                              <span>{formatTime(order.createdAt)}</span>
+                            </div>
+
+                            {order.pickupAt && (
+                              <div className="mt-2 text-xs font-semibold text-kitchen-preparing">
+                                Pickup target: {new Date(order.pickupAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
+                              </div>
+                            )}
+                            {(isOverdue || order.delayed) && (
+                              <div className="mt-2 rounded-md bg-kitchen-new/15 px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-kitchen-new">
+                                {order.delayed ? 'Flagged by admin' : 'Overdue'}
+                              </div>
+                            )}
+
+                            <div className="mt-3 divide-y divide-white/10 border-y border-white/10">
+                              {order.items.map((item) => (
+                                <div key={item.id} className="py-2.5">
+                                  <div className="text-base font-semibold leading-snug">{item.quantity} × {item.name}</div>
+                                  {item.options.length > 0 && (
+                                    <div className="mt-0.5 text-xs font-medium text-kitchen-ready">
+                                      {item.options.map((option) => option.optionName).join(' · ')}
+                                    </div>
+                                  )}
+                                  {item.notes && (
+                                    <div className="mt-1 rounded-md bg-kitchen-error/15 px-2 py-1 text-sm font-medium text-kitchen-error">
+                                      Note: {item.notes}
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+
+                            {order.notes && (
+                              <div className="mt-3 rounded-lg bg-white/5 px-3 py-2 text-sm">
+                                <span className="font-semibold text-kitchen-preparing">Order note:</span> {order.notes}
+                              </div>
+                            )}
+
+                            <div className="mt-4">
+                              {order.status === 'new' && (
+                                <button
+                                  onClick={() => void transition(order, 'start_preparation')}
+                                  disabled={busyId === order.id}
+                                  className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-kitchen-new font-bold text-[#1a150b] transition-opacity hover:opacity-95 disabled:opacity-50"
+                                >
+                                  {busyId === order.id && <Loader2 size={16} className="animate-spin" />}
+                                  {busyId === order.id ? 'Starting…' : 'Start preparation'}
+                                </button>
+                              )}
+                              {order.status === 'preparing' && (
+                                <button
+                                  onClick={() => void transition(order, 'mark_ready')}
+                                  disabled={busyId === order.id}
+                                  className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-kitchen-ready font-bold text-[#0e1d16] transition-opacity hover:opacity-95 disabled:opacity-50"
+                                >
+                                  {busyId === order.id && <Loader2 size={16} className="animate-spin" />}
+                                  {busyId === order.id ? 'Updating…' : 'Mark ready'}
+                                </button>
+                              )}
+                              {order.status === 'ready' && (
+                                <div className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-kitchen-ready/40 bg-kitchen-ready/10 font-bold text-kitchen-ready">
+                                  <CheckCircle2 size={18} /> Ready for service
+                                </div>
+                              )}
+                            </div>
+                          </article>
+                        );
+                      })
+                    )}
+                  </div>
+                </section>
               );
             })}
           </div>
