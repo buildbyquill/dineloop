@@ -247,6 +247,23 @@ function recordVisitForPaidClosedOrder(
   });
 }
 
+/**
+ * Payment is the finish line for a served order. Closing here keeps the guest
+ * timeline, staff queues and loyalty stamps in agreement without a second
+ * "received" confirmation. Orders still being cooked are intentionally left
+ * open so the kitchen can finish them.
+ */
+function finishPaidOrder(snapshot: Snapshot, order: Order, now: string) {
+  if (order.status === 'served' || order.status === 'received') {
+    // Payment, not a second guest confirmation, closes the order. Legacy
+    // `received` timestamps are preserved but never written by the new flow.
+    order.status = 'closed';
+    order.closedAt = now;
+    resolveGuestServiceAlerts(snapshot, order.id, now);
+  }
+  recordVisitForPaidClosedOrder(snapshot, order);
+}
+
 const normalize = (value: string) => value.trim().toLowerCase();
 
 function cleanProfile(input: RestaurantProfile): RestaurantProfile {
@@ -1123,6 +1140,7 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
       };
       snapshot.payments.unshift(payment);
       order.paymentStatus = mutation.outcome === 'success' ? 'paid' : 'failed';
+      if (mutation.outcome === 'success') finishPaidOrder(snapshot, order, now);
       const table = snapshot.tables.find((entry) => entry.id === order.tableId);
       emitNotification(snapshot, {
         event: mutation.outcome === 'success' ? 'payment_success' : 'payment_failure',
@@ -1879,8 +1897,10 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
       const orders = payment.sessionId
         ? snapshot.orders.filter((order) => order.sessionId === payment.sessionId && order.paymentStatus === 'cash_pending')
         : snapshot.orders.filter((order) => order.id === payment.orderId && order.paymentStatus === 'cash_pending');
-      for (const order of orders) order.paymentStatus = 'paid';
-      for (const order of orders) recordVisitForPaidClosedOrder(snapshot, order);
+      for (const order of orders) {
+        order.paymentStatus = 'paid';
+        finishPaidOrder(snapshot, order, now);
+      }
       const targetOrder = orders[0] ?? snapshot.orders.find((entry) => entry.id === payment.orderId);
       const label = targetOrder ? orderLocationLabel(snapshot, targetOrder) : 'table';
       emitNotification(snapshot, {
@@ -2047,8 +2067,10 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
 
       if (mutation.status === 'succeeded') {
         intent.confirmedAt = nowIso;
-        for (const order of orders) order.paymentStatus = 'paid';
-        for (const order of orders) recordVisitForPaidClosedOrder(snapshot, order);
+        for (const order of orders) {
+          order.paymentStatus = 'paid';
+          finishPaidOrder(snapshot, order, nowIso);
+        }
         const payment: Payment = {
           id: makeId('payment'),
           restaurantId: snapshot.restaurant.id,

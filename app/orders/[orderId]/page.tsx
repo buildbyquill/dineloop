@@ -4,7 +4,7 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import {
-  BadgeCheck, Bell, Check, CheckCircle2, Clock3, Loader2, PlusCircle, ReceiptText, ShieldCheck, Star, Timer, UtensilsCrossed,
+  Bell, Check, CheckCircle2, Clock3, Loader2, PlusCircle, ReceiptText, ShieldCheck, Star, Timer, UtensilsCrossed,
 } from 'lucide-react';
 import { DemoBanner } from '@/components/layout/demo-banner';
 import { PoweredByDineLoop } from '@/components/brand/logo';
@@ -13,7 +13,6 @@ import { useCart } from '@/components/providers/cart-provider';
 import { useToast } from '@/components/providers/toast-provider';
 import { AssistancePanel } from '@/components/customer/assistance-panel';
 import { LoyaltyCard } from '@/components/customer/loyalty-card';
-import { ServedNotification } from '@/components/customer/served-notification';
 import { ReadyNotification } from '@/components/customer/ready-notification';
 import { EmptyState, Money, PageSkeleton, StatusBadge } from '@/components/shared/ui-bits';
 import { Button } from '@/components/ui/button';
@@ -23,35 +22,37 @@ import { ORDER_LABELS, type SessionBillPreview } from '@/lib/domain/rules';
 import type { Order, OrderStatus, RequestType } from '@/lib/domain/types';
 import { cn, elapsedMinutes, formatINR, formatTime } from '@/lib/utils';
 
-const steps: Array<{ status: OrderStatus; title: string; description: string }> = [
-  { status: 'new', title: 'Order received', description: "We've received your order." },
-  { status: 'preparing', title: 'Preparing', description: 'The kitchen is preparing your items.' },
-  { status: 'ready', title: 'Ready', description: 'The kitchen has finished preparing your order.' },
-  { status: 'served', title: 'Served', description: 'Staff marked it at your table. Confirm when you have it.' },
-  { status: 'received', title: 'Received', description: 'You confirmed that your order reached the table.' },
-  { status: 'closed', title: 'Finished', description: 'Staff closed the order. Thanks for dining with us.' },
+type TrackStepKey = OrderStatus | 'paid';
+
+const steps: Array<{ key: TrackStepKey; title: string; description: string }> = [
+  { key: 'new', title: 'Order received', description: "We've received your order." },
+  { key: 'preparing', title: 'Preparing', description: 'The kitchen is preparing your items.' },
+  { key: 'ready', title: 'Ready', description: 'The kitchen has finished preparing your order.' },
+  { key: 'served', title: 'Served', description: 'Your order has reached you. Enjoy your meal.' },
+  { key: 'paid', title: 'Finished', description: 'Payment complete — thank you for dining with us.' },
 ];
 
-/** How far the guest timeline is complete for each persisted order status. */
-const completedStepsByStatus: Record<OrderStatus, number> = {
-  new: 0,
-  preparing: 0,
-  ready: 1,
-  served: 2,
-  received: 4,
-  closed: 5,
-  cancelled: -1,
-};
+function isPaid(order: Order) {
+  return order.paymentStatus === 'paid';
+}
 
-const progressByStatus: Record<OrderStatus, number> = {
-  new: 10,
-  preparing: 35,
-  ready: 60,
-  served: 80,
-  received: 95,
-  closed: 100,
-  cancelled: 0,
-};
+/** The guest timeline ends at Served; payment is the finish milestone, not a status. */
+function completedStepCountFor(order: Order) {
+  if (order.status === 'cancelled') return -1;
+  if (isPaid(order)) return steps.length;
+  if (order.status === 'served' || order.status === 'received' || order.status === 'closed') return 3;
+  if (order.status === 'ready') return 2;
+  return 1;
+}
+
+function progressFor(order: Order) {
+  if (order.status === 'cancelled') return 0;
+  if (isPaid(order)) return 100;
+  if (order.status === 'served' || order.status === 'received' || order.status === 'closed') return 80;
+  if (order.status === 'ready') return 60;
+  if (order.status === 'preparing') return 35;
+  return 10;
+}
 
 type BillPreview = SessionBillPreview & {
   status: 'open' | 'closed';
@@ -61,9 +62,9 @@ type BillPreview = SessionBillPreview & {
 
 function etaCopy(order: Order, eta: EtaProgress | null) {
   if (order.status === 'cancelled') return { title: 'Order cancelled', detail: 'Nothing is being prepared for this ticket.' };
-  if (order.status === 'closed') return { title: 'Order finished', detail: `Total time ${elapsedMinutes(order.createdAt, order.closedAt)} min.` };
-  if (order.status === 'received') return { title: 'Received — thank you!', detail: 'We know your order reached the table. Enjoy your meal.' };
-  if (order.status === 'served') return { title: 'At your table', detail: 'Please confirm below that you received your order.' };
+  if (isPaid(order)) return { title: 'Finished — thank you!', detail: `Payment complete · total time ${elapsedMinutes(order.createdAt, order.closedAt ?? null)} min.` };
+  if (order.status === 'closed') return { title: 'Order closed', detail: `Staff closed this order. Total time ${elapsedMinutes(order.createdAt, order.closedAt)} min.` };
+  if (order.status === 'served' || order.status === 'received') return { title: 'At your table', detail: 'Enjoy your meal. Settle the bill whenever you are ready.' };
   if (order.status === 'ready') return { title: 'Ready', detail: 'Your food is ready — please confirm when it reaches your table.' };
   if (!eta) return { title: 'Preparing', detail: 'We will update you shortly.' };
   if (order.delayed) {
@@ -153,14 +154,15 @@ function OrderTrackingContent() {
   const tableTokenQuery = search.get('k') ? `&k=${encodeURIComponent(search.get('k')!)}` : '';
   const navQuery = tableQuery ? `?table=${tableQuery}${tableTokenQuery}` : `?mode=${order.fulfilmentMode ?? 'counter'}`;
   const justPlaced = search.get('placed') === '1';
-  const completedSteps = completedStepsByStatus[order.status] ?? -1;
+  const completedStepCount = completedStepCountFor(order);
   const activeIndex =
-    order.status === 'closed' || order.status === 'cancelled'
+    order.status === 'cancelled' || order.status === 'closed' || isPaid(order)
       ? -1
-      : Math.min(completedSteps + 1, steps.length - 1);
+      : Math.min(completedStepCount + 1, steps.length - 1);
   const elapsed = elapsedMinutes(order.createdAt, order.closedAt ?? null);
   const copy = etaCopy(order, eta);
-  const progress = progressByStatus[order.status] ?? 0;
+  const progress = progressFor(order);
+  const guestStatusLabel = isPaid(order) ? 'Finished' : order.status === 'received' ? 'Served' : ORDER_LABELS[order.status];
   const sessionOrders = order.sessionId
     ? snapshot.orders
         .filter((entry) => entry.sessionId === order.sessionId && entry.status !== 'cancelled')
@@ -253,7 +255,6 @@ function OrderTrackingContent() {
         )}
 
         <ReadyNotification order={order} className="mt-4" />
-        <ServedNotification order={order} className="mt-4" />
 
         {sessionOrders.length > 1 && (
           <div className="mt-4 rounded-card border border-line bg-card p-4">
@@ -308,28 +309,22 @@ function OrderTrackingContent() {
           </div>
         </section>
 
-        {order.status === 'received' && (
-          <div className="mt-4 flex items-center gap-2 rounded-xl border border-success/25 bg-success/10 px-4 py-3 text-sm font-semibold text-success">
-            <BadgeCheck size={16} /> Received — thank you! The team has been notified.
-          </div>
-        )}
-
         <div className="mt-4 rounded-card border border-line bg-card p-5">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-base font-semibold text-ink">Order status</h2>
-            <span className="text-xs font-semibold text-muted">{ORDER_LABELS[order.status]}</span>
+            <span className="text-xs font-semibold text-muted">{guestStatusLabel}</span>
           </div>
           {order.status === 'cancelled' ? (
             <div className="mt-4 rounded-xl bg-terracotta/10 p-4 text-sm text-terracotta">This order was cancelled.</div>
           ) : (
             <ol className="relative mt-4 space-y-4 sm:mt-5 sm:space-y-6">
               {steps.map((step, index) => {
-                const complete = index <= completedSteps;
+                const complete = index <= completedStepCount;
                 const active = index === activeIndex;
                 return (
                   <li
-                    key={step.status}
-                    data-step={step.status}
+                    key={step.key}
+                    data-step={step.key}
                     data-state={complete ? 'complete' : active ? 'active' : 'upcoming'}
                     aria-current={active ? 'step' : undefined}
                     className="flex gap-4"
@@ -345,7 +340,7 @@ function OrderTrackingContent() {
                       <div className="mt-0.5 text-sm text-muted">{step.description}</div>
                       {active && (
                         <div className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-forestText">
-                          <Clock3 size={13} /> {order.status === 'received' ? 'Waiting for staff' : 'In progress'}
+                          <Clock3 size={13} /> {step.key === 'paid' ? 'Pay to finish' : 'In progress'}
                         </div>
                       )}
                     </div>
@@ -405,11 +400,6 @@ function OrderTrackingContent() {
                       <span className="text-sm font-semibold text-ink">Order #{entry.orderNumber}</span>
                       <StatusBadge status={entry.status} />
                       <StatusBadge status={entry.paymentStatus} kind="payment" />
-                      {entry.received && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[11px] font-semibold text-success">
-                          <BadgeCheck size={12} /> Received
-                        </span>
-                      )}
                     </div>
                     <Money paise={entry.totalPaise} className="text-sm font-semibold text-ink" />
                   </div>

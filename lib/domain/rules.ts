@@ -95,7 +95,8 @@ export const ORDER_FLOW: Record<OrderStatus, OrderStatus | null> = {
   new: 'preparing',
   preparing: 'ready',
   ready: 'served',
-  served: 'received',
+  // Payment finishes a served order; `received` remains only for legacy data.
+  served: 'closed',
   received: 'closed',
   closed: null,
   cancelled: null,

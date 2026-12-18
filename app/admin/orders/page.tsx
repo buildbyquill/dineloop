@@ -9,7 +9,7 @@ import { useToast } from '@/components/providers/toast-provider';
 import { EmptyState, Money, PageSkeleton, StatusBadge } from '@/components/shared/ui-bits';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { can, isActiveOrder, ORDER_LABELS, type OrderAction } from '@/lib/domain/rules';
+import { can, isActiveOrder, type OrderAction } from '@/lib/domain/rules';
 import type { Order, OrderStatus } from '@/lib/domain/types';
 import { cn, formatINR, formatTime } from '@/lib/utils';
 
@@ -354,7 +354,7 @@ function AdminOrdersContent() {
                 <Button asChild variant="ghost" size="sm"><Link href={`/orders/${detail.id}`}>Customer view</Link></Button>
               </div>
               <div className="mt-4 text-xs text-muted">
-                Workflow: {(['new', 'preparing', 'ready', 'served', 'received', 'closed'] as OrderStatus[]).map((status) => ORDER_LABELS[status]).join(' → ')}. Cancellation is a separate path.
+                Workflow: New → Preparing → Ready → Served → Finished on payment. Legacy Received is kept only for historical orders; cancellation is a separate path.
               </div>
             </>
           )}

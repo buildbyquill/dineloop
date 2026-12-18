@@ -238,17 +238,13 @@ async function advanceToClosed(orderId, guestToken = '') {
     const response = await mutate({ type: 'TRANSITION_ORDER', role, orderId, action });
     assert.equal(response.status, 200, `${action}: ${JSON.stringify(response.data)}`);
   }
-  const received = await mutate(
-    { type: 'CONFIRM_ORDER_RECEIVED', role: 'customer', orderId },
-    guestToken ? { 'x-guest-token': guestToken } : {},
-  );
-  assert.equal(received.status, 200, `confirm received: ${JSON.stringify(received.data)}`);
-  const servedOrder = received.data.orders.find((entry) => entry.id === orderId);
+  const servedOrder = (await state()).orders.find((entry) => entry.id === orderId);
   assert.ok(servedOrder?.sessionId, 'served order must have a session');
-  // Loyalty stamps qualify only after payment; pay the session before closing.
-  await settleViaCash({ sessionId: servedOrder.sessionId }, guestToken);
-  const closed = await mutate({ type: 'TRANSITION_ORDER', role: 'manager', orderId, action: 'close' });
-  assert.equal(closed.status, 200, `close: ${JSON.stringify(closed.data)}`);
+  // Paying a served order is the finish line; no separate guest receipt step.
+  const paid = await settleViaCash({ sessionId: servedOrder.sessionId }, guestToken);
+  const finished = paid.orders.find((entry) => entry.id === orderId);
+  assert.equal(finished?.status, 'closed', 'payment must finish a served order');
+  assert.equal(finished?.paymentStatus, 'paid');
 }
 
 async function updateSettings(patch) {
@@ -449,7 +445,7 @@ test('missing required customization is rejected with a validation error', async
   assert.equal(response.data.error.code, 'VALIDATION_ERROR');
 });
 
-test('order status follows New → Preparing → Ready → Served → Received → Closed', async () => {
+test('order status follows New → Preparing → Ready → Served → Finished on payment', async () => {
   const forbidden = await mutate({
     type: 'TRANSITION_ORDER', role: 'customer', orderId: placedOrderId, action: 'start_preparation',
   });
@@ -469,7 +465,7 @@ test('order status follows New → Preparing → Ready → Served → Received �
   assert.equal(skip.data.error.code, 'INVALID_TRANSITION');
 
   const earlyConfirm = await mutate({
-    type: 'CONFIRM_ORDER_RECEIVED', role: 'customer', orderId: placedOrderId,
+    type: 'CONFIRM_ORDER_SERVED', role: 'customer', orderId: placedOrderId,
   });
   assert.equal(earlyConfirm.status, 409);
   assert.equal(earlyConfirm.data.error.code, 'INVALID_TRANSITION');
@@ -482,7 +478,9 @@ test('order status follows New → Preparing → Ready → Served → Received �
     type: 'TRANSITION_ORDER', role: 'manager', orderId: placedOrderId, action: 'mark_served',
   });
   assert.equal(served.status, 200);
-  assert.equal(served.data.orders.find((order) => order.id === placedOrderId).status, 'served');
+  const servedOrder = served.data.orders.find((order) => order.id === placedOrderId);
+  assert.equal(servedOrder.status, 'served');
+  assert.ok(servedOrder.sessionId, 'served order must belong to a billable session');
 
   const closeByGuest = await mutate({
     type: 'TRANSITION_ORDER', role: 'customer', orderId: placedOrderId, action: 'close',
@@ -490,19 +488,12 @@ test('order status follows New → Preparing → Ready → Served → Received �
   assert.equal(closeByGuest.status, 401);
   assert.equal(closeByGuest.data.error.code, 'UNAUTHENTICATED');
 
-  const received = await mutate({
-    type: 'CONFIRM_ORDER_RECEIVED', role: 'customer', orderId: placedOrderId,
-  });
-  assert.equal(received.status, 200, JSON.stringify(received.data));
-  assert.equal(received.data.orders.find((order) => order.id === placedOrderId).status, 'received');
-
-  const closed = await mutate({
-    type: 'TRANSITION_ORDER', role: 'manager', orderId: placedOrderId, action: 'close',
-  });
-  assert.equal(closed.status, 200);
-  const finalOrder = closed.data.orders.find((order) => order.id === placedOrderId);
-  assert.equal(finalOrder.status, 'closed');
-  assert.ok(finalOrder.startedPreparingAt && finalOrder.readyAt && finalOrder.servedAt && finalOrder.receivedAt && finalOrder.closedAt);
+  const paid = await settleViaCash({ sessionId: servedOrder.sessionId });
+  const finalOrder = paid.orders.find((order) => order.id === placedOrderId);
+  assert.equal(finalOrder.status, 'closed', 'payment finishes the served order');
+  assert.equal(finalOrder.paymentStatus, 'paid');
+  assert.equal(finalOrder.receivedAt, null, 'the new guest flow has no separate receipt step');
+  assert.ok(finalOrder.startedPreparingAt && finalOrder.readyAt && finalOrder.servedAt && finalOrder.closedAt);
   paidOrderId = placedOrderId;
 });
 
@@ -1033,11 +1024,6 @@ test('a closed visit earns no stamp until payment succeeds, then exactly once', 
   const guestToken = 'guest_unpaid_close_01';
   const order = await placeTestOrder(16, guestToken);
   await advanceToServed(order.id);
-  const confirmed = await mutate(
-    { type: 'CONFIRM_ORDER_RECEIVED', role: 'customer', orderId: order.id },
-    { 'x-guest-token': guestToken },
-  );
-  assert.equal(confirmed.status, 200, JSON.stringify(confirmed.data));
   const closed = await mutate({ type: 'TRANSITION_ORDER', role: 'manager', orderId: order.id, action: 'close' });
   assert.equal(closed.status, 200, JSON.stringify(closed.data));
 
@@ -1830,11 +1816,6 @@ test('multi-order table session aggregates bill cleanly and awards one stamp per
   const token = 'guest_multi_session_t6';
   const order1 = await placeTestOrder(6, token);
   await advanceToServed(order1.id);
-  const recv = await mutate(
-    { type: 'CONFIRM_ORDER_RECEIVED', role: 'customer', orderId: order1.id },
-    { 'x-guest-token': token },
-  );
-  assert.equal(recv.status, 200);
 
   // Place second order on the exact same open session
   const order2 = await placeTestOrder(6, token);
@@ -1848,10 +1829,9 @@ test('multi-order table session aggregates bill cleanly and awards one stamp per
   // Single cash payment settles both orders in the session
   await settleViaCash({ sessionId: order1.sessionId }, token);
 
-  // Close both orders and verify loyalty yields exactly 1 visit stamp for the session
+  // Payment already finished order1; finish order2 after service and verify
+  // loyalty yields exactly 1 visit stamp for the session.
   await advanceToServed(order2.id);
-  await mutate({ type: 'CONFIRM_ORDER_RECEIVED', role: 'customer', orderId: order2.id }, { 'x-guest-token': token });
-  await mutate({ type: 'TRANSITION_ORDER', role: 'manager', orderId: order1.id, action: 'close' });
   await mutate({ type: 'TRANSITION_ORDER', role: 'manager', orderId: order2.id, action: 'close' });
 
   const afterClose = await state();
@@ -2014,11 +1994,11 @@ test('C & D: café counter and pickup lifecycles operate without a table number 
   const cashConf = await mutate({ type: 'CONFIRM_CASH_PAYMENT', role: 'manager', paymentId: pendingCash.id });
   assert.equal(cashConf.status, 200);
 
-  // Advance counter order through Kitchen -> Ready -> Served -> Received -> Closed
+  // Advance counter order through Kitchen -> Ready -> Served -> Closed; payment
+  // was already collected, so staff closing is the final housekeeping step.
   await mutate({ type: 'TRANSITION_ORDER', role: 'kitchen', orderId: counterOrder.id, action: 'start_preparation' });
   await mutate({ type: 'TRANSITION_ORDER', role: 'kitchen', orderId: counterOrder.id, action: 'mark_ready' });
   await mutate({ type: 'CONFIRM_ORDER_SERVED', role: 'customer', orderId: counterOrder.id }, { 'x-guest-token': counterToken });
-  await mutate({ type: 'CONFIRM_ORDER_RECEIVED', role: 'customer', orderId: counterOrder.id }, { 'x-guest-token': counterToken });
   const closedCounter = await mutate({ type: 'TRANSITION_ORDER', role: 'manager', orderId: counterOrder.id, action: 'close' });
   assert.equal(closedCounter.status, 200);
 

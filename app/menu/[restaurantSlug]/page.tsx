@@ -12,7 +12,6 @@ import { useToast } from '@/components/providers/toast-provider';
 import { AssistancePanel } from '@/components/customer/assistance-panel';
 import { ItemModal } from '@/components/customer/item-modal';
 import { LoyaltyCard } from '@/components/customer/loyalty-card';
-import { ServedNotification } from '@/components/customer/served-notification';
 import { ReadyNotification } from '@/components/customer/ready-notification';
 import { SpecialsStrip } from '@/components/customer/specials-strip';
 import { WifiPanel } from '@/components/customer/wifi-panel';
@@ -148,11 +147,6 @@ function MenuContent() {
     [...scopedOrders]
       .filter((order) => order.status === 'ready')
       .sort((a, b) => (b.readyAt ?? b.createdAt).localeCompare(a.readyAt ?? a.createdAt))[0] ?? null;
-  const servedOrder =
-    [...scopedOrders]
-      .filter((order) => order.status === 'served')
-      .sort((a, b) => (b.servedAt ?? b.createdAt).localeCompare(a.servedAt ?? a.createdAt))[0] ?? null;
-
   async function requestAssistance(type: RequestType, note: string) {
     if (!table) {
       setAssistanceError('Please select your table first before requesting assistance.');
@@ -338,9 +332,6 @@ function MenuContent() {
       <div className="mx-auto max-w-5xl px-4 py-6 md:px-6">
         {readyOrder && (
           <ReadyNotification key={readyOrder.id} order={readyOrder} className="mb-5" compact />
-        )}
-        {servedOrder && (
-          <ServedNotification key={servedOrder.id} order={servedOrder} className="mb-5" compact />
         )}
 
         {(needsTableSelection || tablePickerOpen) && (

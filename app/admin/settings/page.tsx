@@ -518,7 +518,7 @@ export default function AdminSettingsPage() {
 
       <div className="mt-4 flex items-start gap-3 rounded-card border border-line bg-card p-4 text-sm text-muted">
         <Info size={16} className="mt-0.5 shrink-0 text-forestText" />
-        <p>Order workflow is fixed: New → Preparing → Ready → Served → Received → Closed, with Served → Closed as a staff fallback when the guest does not respond. Cancellation is a separate path. Payment status is independent. These rules are enforced in the domain layer and cannot be changed here.</p>
+        <p>Order workflow is fixed: New → Preparing → Ready → Served → Finished on payment. There is no second guest receipt step; paying a served order closes it and awards any reward. Staff can still close an unpaid served order as a fallback. Cancellation is a separate path. These rules are enforced in the domain layer and cannot be changed here.</p>
       </div>
     </div>
   );

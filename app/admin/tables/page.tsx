@@ -148,7 +148,7 @@ export default function AdminTablesPage() {
       <div className="mb-4 flex flex-wrap gap-4 rounded-card border border-line bg-card p-4 text-xs text-muted">
         <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-success" /> Available — no open session</span>
         <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-forest" /> Occupied — active orders</span>
-        <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-amber" /> Payment pending — served or received, unpaid</span>
+        <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-amber" /> Payment pending — served, unpaid</span>
       </div>
 
       {pageError && (

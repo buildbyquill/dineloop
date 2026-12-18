@@ -189,7 +189,7 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
     await page.waitForURL(/\/orders\/.+\?table=9&k=[^&]+&placed=1/, { timeout: 20_000 });
   });
 
-  test('complete guest order -> kitchen -> not yet -> admin serve -> customer receive -> cash confirm -> review lifecycle', async ({ browser, request }) => {
+  test('complete guest order -> kitchen -> not yet -> admin serve -> cash confirm -> auto review lifecycle', async ({ browser, request }) => {
     test.setTimeout(300_000);
     const tableUrls = await prepareVenue(request);
     const customerContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
@@ -287,14 +287,11 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
       const adminCard = admin.locator('article', { hasText: `Order #${orderNum}` }).filter({ has: admin.getByRole('button', { name: 'Mark served' }) });
       await adminCard.getByRole('button', { name: 'Mark served' }).click();
 
-      // 5. Customer confirms "Yes, I've received it"; the tracker fills Ready -> Served -> Received
-      await expect(customer.getByText(`Order #${orderNum} — have you received it?`)).toBeVisible();
+      // 5. Served is the last guest status; there is no second receipt prompt.
       await expect(customer.locator('[data-step="ready"]')).toHaveAttribute('data-state', 'complete');
-      await expect(customer.locator('[data-step="served"]')).toHaveAttribute('data-state', 'active');
-      await customer.getByRole('button', { name: /Yes, I've received it/i }).click();
-      await expect(customer.getByText(/Received — thank you!/i).first()).toBeVisible();
       await expect(customer.locator('[data-step="served"]')).toHaveAttribute('data-state', 'complete');
-      await expect(customer.locator('[data-step="received"]')).toHaveAttribute('data-state', 'complete');
+      await expect(customer.locator('[data-step="paid"]')).toHaveAttribute('data-state', 'active');
+      await expect(customer.getByText(/have you received it/i)).toHaveCount(0);
 
       // 6. Customer goes to Bill & chooses "Pay cash at reception"
       await customer.goto(`/bill/${orderId}${tableSearch(tableUrls[4])}`);
@@ -307,12 +304,13 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
       await expect(admin.getByRole('heading', { name: /Cash awaiting confirmation/i })).toBeVisible();
       await admin.locator('article', { hasText: 'Table T4' }).getByRole('button', { name: 'Confirm cash received' }).first().click();
 
-      // 8. Customer Bill shows Paid receipt & Review prompt -> submits 5-star review
-      await expect(customer.getByRole('heading', { name: 'Payment confirmed' })).toBeVisible();
+      // 8. Paid bill opens the review automatically -> submits 5-star feedback.
+      await expect(customer).toHaveURL(/\/feedback\//);
+      await expect(customer.getByRole('heading', { name: 'How was your visit?' })).toBeVisible();
       await customer.getByLabel('5 stars').click();
-      await customer.fill('textarea[placeholder*="What went well"]', 'Fast service and delicious crust!');
-      await customer.getByRole('button', { name: 'Submit review' }).click();
-      await expect(customer.getByRole('heading', { name: 'Thanks for your review' })).toBeVisible();
+      await customer.fill('#feedback-message', 'Fast service and delicious crust!');
+      await customer.getByRole('button', { name: 'Submit feedback' }).click();
+      await expect(customer.getByRole('heading', { name: 'Thank you for your feedback' })).toBeVisible();
 
       // Admin Feedback page shows the review
       await admin.goto('/admin/feedback');
@@ -399,7 +397,8 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
       await admin.goto('/admin');
       await expect(admin.getByRole('heading', { name: 'Cash awaiting confirmation' })).toBeVisible();
       await admin.getByRole('button', { name: 'Confirm cash received' }).first().click();
-      await expect(customer.getByRole('heading', { name: 'Payment confirmed' })).toBeVisible();
+      await expect(customer).toHaveURL(/\/feedback\//);
+      await expect(customer.getByRole('heading', { name: 'How was your visit?' })).toBeVisible();
     } finally {
       await customerContext.close();
       await kitchenContext.close();

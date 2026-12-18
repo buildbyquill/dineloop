@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useParams, useSearchParams } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
   Banknote, CheckCircle2, CircleAlert, CreditCard, Download, ExternalLink, FileText, Loader2, Printer, ReceiptText, RefreshCw, ShieldCheck, Star, XCircle,
 } from 'lucide-react';
@@ -11,7 +11,6 @@ import { PoweredByDineLoop } from '@/components/brand/logo';
 import { useTableFlow } from '@/components/providers/snapshot-provider';
 import { useToast } from '@/components/providers/toast-provider';
 import { LoyaltyCard } from '@/components/customer/loyalty-card';
-import { ReviewPrompt } from '@/components/customer/review-prompt';
 import { EmptyState, Money, PageSkeleton, StatusBadge } from '@/components/shared/ui-bits';
 import { Button } from '@/components/ui/button';
 import { useGuestToken, newRequestId } from '@/lib/guest';
@@ -92,6 +91,7 @@ type InvoicePreview = {
 function BillContent() {
   const params = useParams<{ orderId: string }>();
   const search = useSearchParams();
+  const router = useRouter();
   const { snapshot, mutate, refresh } = useTableFlow();
   const { pushToast } = useToast();
   const guestToken = useGuestToken();
@@ -104,6 +104,7 @@ function BillContent() {
   const [payError, setPayError] = useState<string | null>(null);
   const [payNotice, setPayNotice] = useState<string | null>(null);
   const paymentKeyRef = useRef('');
+  const sawUnpaidRef = useRef(false);
 
   const currentPaymentKey = useCallback(() => {
     if (!paymentKeyRef.current) paymentKeyRef.current = newRequestId('pay');
@@ -145,6 +146,29 @@ function BillContent() {
 
   useEffect(() => { void loadBill(); }, [loadBill]);
 
+  // Only redirect when this open page actually watched an unpaid bill become
+  // paid. Revisiting an already-paid receipt must not force another redirect.
+  useEffect(() => {
+    const current = snapshot?.orders.find((entry) => entry.id === params.orderId);
+    if (!current) return;
+    const orders = current.sessionId
+      ? (snapshot?.orders ?? []).filter((o) => o.sessionId === current.sessionId && o.status !== 'cancelled')
+      : [current];
+    const outstanding = orders
+      .filter((o) => o.paymentStatus === 'unpaid' || o.paymentStatus === 'failed' || o.paymentStatus === 'pending' || o.paymentStatus === 'cash_pending')
+      .reduce((sum, o) => sum + o.totalPaise, 0);
+    const amount = sessionBill?.amountPaise ?? outstanding;
+    const paid = amount === 0 && orders.length > 0 && orders.every((o) => o.paymentStatus === 'paid');
+    if (!paid) {
+      sawUnpaidRef.current = true;
+      return;
+    }
+    if (!sawUnpaidRef.current) return;
+    sawUnpaidRef.current = false;
+    const query = search.toString();
+    router.push(`/feedback/${current.id}${query ? `?${query}` : ''}`);
+  }, [snapshot, params.orderId, sessionBill, search, router]);
+
   if (!snapshot) {
     return (
       <main className="min-h-screen bg-surface">
@@ -175,9 +199,10 @@ function BillContent() {
   const unpaidOrders = sessionOrders.filter(
     (o) => o.paymentStatus === 'unpaid' || o.paymentStatus === 'failed' || o.paymentStatus === 'pending' || o.paymentStatus === 'cash_pending',
   );
-  const cashPending = sessionOrders.some((o) => o.paymentStatus === 'cash_pending');
   const sessionTotal = unpaidOrders.reduce((sum, o) => sum + o.totalPaise, 0);
   const displayAmount = sessionBill?.amountPaise ?? sessionTotal;
+  const allPaid = displayAmount === 0 && sessionOrders.length > 0 && sessionOrders.every((o) => o.paymentStatus === 'paid');
+  const cashPending = sessionOrders.some((o) => o.paymentStatus === 'cash_pending');
   const parsedCustom = Number(customTip);
   const customPaise = Number.isFinite(parsedCustom) && parsedCustom > 0 ? Math.min(100_000, Math.round(parsedCustom * 100)) : 0;
   const tipPaise = customPaise || Math.round((displayAmount * tipPercent) / 100);
@@ -199,7 +224,6 @@ function BillContent() {
   const sandboxMode = snapshot.restaurant.settings.payments.mode === 'sandbox';
   const isPendingVerification = latestIntent?.status === 'pending';
   const hasOpenCreatedIntent = latestIntent?.status === 'created';
-  const allPaid = displayAmount === 0 && sessionOrders.length > 0 && sessionOrders.every((o) => o.paymentStatus === 'paid');
 
   // The badge/CTA gate comes from the bill endpoint, not from a stale browser guess.
   const payment: GuestPaymentState =
@@ -534,7 +558,13 @@ function BillContent() {
 
         {allPaid && (
           <div className="no-print mt-4 grid gap-4">
-            <ReviewPrompt orderId={order.id} />
+            <div role="status" className="flex flex-wrap items-center gap-3 rounded-card border border-forest/25 bg-forest/5 px-4 py-3 text-sm text-forestText">
+              <Loader2 size={16} className="animate-spin" />
+              <span className="font-semibold">Payment complete — opening your review…</span>
+              <Link href={`/feedback/${order.id}${backSuffix}`} className="text-sm font-semibold underline underline-offset-2">
+                Open review now
+              </Link>
+            </div>
             <LoyaltyCard guestToken={guestToken} />
           </div>
         )}

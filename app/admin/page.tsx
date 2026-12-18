@@ -273,7 +273,7 @@ export default function AdminOverviewPage() {
 
       <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard icon={ReceiptText} label="Recorded sales" value={formatINR(metrics.revenue)} hint={`${metrics.paymentCount} successful payment${metrics.paymentCount === 1 ? '' : 's'}`} />
-        <KpiCard icon={ChefHat} label="Active orders" value={String(metrics.activeCount)} hint={`${readyOrders.length} ready to serve · ${servedOrders.length} served / received`} />
+        <KpiCard icon={ChefHat} label="Active orders" value={String(metrics.activeCount)} hint={`${readyOrders.length} ready to serve · ${servedOrders.length} served, awaiting payment`} />
         <KpiCard icon={Sparkles} label="Open requests" value={String(activeRequests.length)} hint={activeRequests.some((r) => r.escalatedAt) ? 'Escalated request needs attention' : 'Guest assistance queue'} />
         <KpiCard icon={LayoutGrid} label="Tables in use" value={`${metrics.occupiedCount}/${snapshot.tables.length}`} hint={`Avg rating ${metrics.avgRating} (${snapshot.feedback.length} reviews)`} />
       </div>
@@ -443,7 +443,7 @@ export default function AdminOverviewPage() {
                         <StatusBadge status={order.paymentStatus} kind="payment" />
                       </div>
                       <div className="mt-1 text-xs text-muted">
-                        {order.status === 'received' ? 'Guest confirmed receipt' : 'Served'} {order.servedAt ? formatTime(order.servedAt) : ''} · <Money paise={order.totalPaise} />
+                        Served {order.servedAt ? formatTime(order.servedAt) : ''} · <Money paise={order.totalPaise} />
                       </div>
                     </div>
                     <Button size="sm" variant="secondary" onClick={() => void moveOrder(order, 'close')} disabled={busyId === order.id}>

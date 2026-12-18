@@ -144,7 +144,7 @@ function FeedbackContent() {
               </div>
 
               <div className="mt-8 rounded-xl bg-accent/60 p-4 text-sm text-forestText">
-                <strong>Visit rewards:</strong> This visit can count toward a reward when the restaurant closes your order. No account is needed.
+                <strong>Visit rewards:</strong> Paid visits count toward a reward automatically. No account is needed.
               </div>
             </>
           )}
