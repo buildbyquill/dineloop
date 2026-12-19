@@ -2,7 +2,7 @@
 Branch: feat/cafe-setup-v2. Started: 2026-12-19
 ## Tasks
 - [x] T01 Migration file: claims table with RLS on and no policies; staff phone and must-change-password fields if missing (section 3)
-- [ ] T02 Password policy module, common-password list, temporary password generator; unit tests
+- [x] T02 Password policy module, common-password list, temporary password generator; unit tests
 - [ ] T03 Claim service and API routes (verify code, create account), rate limits, routes 404 after claim; contract tests
 - [ ] T04 Server enforcement of must-change-password, `/account/password` page and API; tests
 - [ ] T05 Claim UI screens A and B and the done-for-you toggle; Playwright
@@ -28,7 +28,10 @@ Branch: feat/cafe-setup-v2. Started: 2026-12-19
 - [ ] T25 Final QA pass, update `README.md` and the status doc, write `docs/SETUP_V2_REPORT.md`
 ## Decisions
 - 2026-12-19 T01: Created migration file `supabase/migrations/20261219000001_cafe_setup_v2.sql` with claims table (RLS on, no policies) and staff table updates for phone and must_change_password.
+- 2026-12-19 T02: Common-password check blocks a password containing a known weak base (not just exact matches), because `password12345` must be rejected. Temporary passwords are 14 characters, use global crypto (works in Node and browser), and are regenerated until they pass the policy.
+- 2026-12-19 T02: Uncommitted, unrelated pre-existing work (self-service signup UI/routes, demo requests, privacy/terms, assistance dedupe test, auto-reformatted tsconfig) was left untouched and excluded from the T02 commit, per "do not edit unrelated files". Pre-existing lint warnings in HEAD were not introduced by this task.
 ## Blockers
 - None so far.
 ## Results log
 - T01: migration file written, typecheck pass, lint 0 new.
+- T02: `node --test tests/passwords.test.mjs` 5 pass / 0 fail; `npm run typecheck` pass; `npm run lint` 0 errors, 11 pre-existing warnings (none in passwords.ts or passwords.test.mjs).
