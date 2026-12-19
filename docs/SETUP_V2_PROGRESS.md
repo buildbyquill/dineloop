@@ -1,0 +1,34 @@
+# Setup v2 progress
+Branch: feat/cafe-setup-v2. Started: 2026-12-19
+## Tasks
+- [x] T01 Migration file: claims table with RLS on and no policies; staff phone and must-change-password fields if missing (section 3)
+- [ ] T02 Password policy module, common-password list, temporary password generator; unit tests
+- [ ] T03 Claim service and API routes (verify code, create account), rate limits, routes 404 after claim; contract tests
+- [ ] T04 Server enforcement of must-change-password, `/account/password` page and API; tests
+- [ ] T05 Claim UI screens A and B and the done-for-you toggle; Playwright
+- [ ] T06 `scripts/new-cafe.mjs` creates the claim code (hash stored, code written only to the gitignored credentials file); update `docs/ADD_A_CAFE.md`; tests; full test and build
+- [ ] T07 Setup shell: step list, progress, autosave, resume, preview slot, mobile preview sheet (section 2)
+- [ ] T08 Step 1 Your café: all fields, hours editor, GSTIN checksum, slug check (section 4); tests; full test and build
+- [ ] T09 Colour engine with unit tests (section 5.3)
+- [ ] T10 Theme schema v2, the eight vibes, migration of the old presets, snapshot version bump; tests (sections 5.1, 11)
+- [ ] T11 Apply the theme in the guest app: server-rendered variables, three font pairs with `next/font`, radius tokens, grid and list card variants, welcome card
+- [ ] T12 Brand studio UI: vibe cards and every control in section 5.2 (logo upload, crop and downscale, colours from the logo, colour, surface, corners, fonts, card style, welcome)
+- [ ] T13 Live preview with real guest components and the view toggle (section 5.4); Playwright; full test and build
+- [ ] T14 Tables step: count, naming, zones, rename, delete, regenerate warning (section 6); tests
+- [ ] T15 Branded QR with contrast guard, A6, tent and sticker templates, print kit ZIP and PDF without the filesystem
+- [ ] T16 Scan detection (`lastScanAt`) and the scan test screen; tests; Playwright; full test and build
+- [ ] T17 Review and go live: server-computed checklist, go-live action, getting-ready guest screen, celebration (section 10); tests
+- [ ] T18 Admin Settings reuse of every step; setup checklist card on Overview; full test and build
+- [ ] T19 Wizard e2e at 1280 and 390 wide, reduced-motion run, axe, Lighthouse, screenshots of every step in `docs/design/setup/`; fix serious issues
+- [ ] T20 Menu step: category packs, CSV template, preview with row errors, idempotent import, quick add (section 7); tests
+- [ ] T21 Money and rules step (section 8); tests
+- [ ] T22 Team step: per-account temporary passwords, forced change, disable and reset (section 9); tests
+- [ ] T23 Test orders: server flag, TEST badge in the kitchen, excluded from analytics, loyalty and invoices, clear test orders
+- [ ] T24 Share preview link: read-only, token, 7 day expiry
+- [ ] T25 Final QA pass, update `README.md` and the status doc, write `docs/SETUP_V2_REPORT.md`
+## Decisions
+- 2026-12-19 T01: Created migration file `supabase/migrations/20261219000001_cafe_setup_v2.sql` with claims table (RLS on, no policies) and staff table updates for phone and must_change_password.
+## Blockers
+- None so far.
+## Results log
+- T01: migration file written, typecheck pass, lint 0 new.
