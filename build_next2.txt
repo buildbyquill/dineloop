@@ -1,0 +1,82 @@
+   ▲ Next.js 15.5.29
+   - Environments: .env.local
+
+   Creating an optimized production build ...
+ ✓ Compiled successfully in 5.1s
+   Linting and checking validity of types ...
+
+./app/admin/orders/page.tsx
+12:10  Warning: 'Tabs' is defined but never used.  @typescript-eslint/no-unused-vars
+12:16  Warning: 'TabsList' is defined but never used.  @typescript-eslint/no-unused-vars
+12:26  Warning: 'TabsTrigger' is defined but never used.  @typescript-eslint/no-unused-vars
+
+./app/admin/page.tsx
+9:69  Warning: 'Clock3' is defined but never used.  @typescript-eslint/no-unused-vars
+146:9  Warning: 'activeOrders' is assigned a value but never used.  @typescript-eslint/no-unused-vars
+153:9  Warning: 'orderBadgeCode' is assigned a value but never used.  @typescript-eslint/no-unused-vars
+
+info  - Need to disable some ESLint rules? Learn more here: https://nextjs.org/docs/app/api-reference/config/eslint#disabling-rules
+   Collecting page data ...
+   Generating static pages (0/19) ...
+   Generating static pages (4/19) 
+   Generating static pages (9/19) 
+   Generating static pages (14/19) 
+ ✓ Generating static pages (19/19)
+   Finalizing page optimization ...
+   Collecting build traces ...
+
+Route (app)                                 Size  First Load JS
+┌ ƒ /                                    2.17 kB         133 kB
+├ ○ /_not-found                             1 kB         104 kB
+├ ○ /admin                                 10 kB         266 kB
+├ ○ /admin/analytics                     3.03 kB         255 kB
+├ ○ /admin/customers                     6.97 kB         138 kB
+├ ○ /admin/feedback                       6.6 kB         126 kB
+├ ○ /admin/menu                          10.9 kB         148 kB
+├ ○ /admin/orders                        6.22 kB         141 kB
+├ ○ /admin/settings                      10.6 kB         137 kB
+├ ○ /admin/staff                         4.17 kB         135 kB
+├ ○ /admin/tables                        9.82 kB         144 kB
+├ ƒ /api/admin/reconciliation              185 B         103 kB
+├ ƒ /api/auth/demo-login                   185 B         103 kB
+├ ƒ /api/auth/login                        185 B         103 kB
+├ ƒ /api/auth/logout                       185 B         103 kB
+├ ƒ /api/auth/session                      185 B         103 kB
+├ ƒ /api/health                            185 B         103 kB
+├ ƒ /api/mutations                         185 B         103 kB
+├ ƒ /api/orders/[id]/bill                  185 B         103 kB
+├ ƒ /api/orders/[id]/invoice               185 B         103 kB
+├ ƒ /api/payments/cancel                   185 B         103 kB
+├ ƒ /api/payments/intent                   185 B         103 kB
+├ ƒ /api/payments/refund                   185 B         103 kB
+├ ƒ /api/payments/simulate                 185 B         103 kB
+├ ƒ /api/payments/verify                   185 B         103 kB
+├ ƒ /api/payments/webhook                  185 B         103 kB
+├ ƒ /api/sessions/[id]/bill                185 B         103 kB
+├ ƒ /api/state                             185 B         103 kB
+├ ƒ /api/tables/[id]/qr                    185 B         103 kB
+├ ƒ /api/tables/qr                         185 B         103 kB
+├ ƒ /api/wifi                              185 B         103 kB
+├ ○ /apple-icon.png                          0 B            0 B
+├ ƒ /bill/[orderId]                        13 kB         145 kB
+├ ○ /cart                                6.18 kB         154 kB
+├ ƒ /demo                                7.48 kB         132 kB
+├ ƒ /feedback/[orderId]                  8.95 kB         134 kB
+├ ○ /icon.png                                0 B            0 B
+├ ○ /kitchen                             4.91 kB         148 kB
+├ ○ /login                                6.2 kB         127 kB
+├ ƒ /menu/[restaurantSlug]               10.5 kB         162 kB
+├ ○ /opengraph-image.png                     0 B            0 B
+├ ƒ /orders/[orderId]                    12.4 kB         159 kB
+└ ○ /setup                               11.9 kB         137 kB
++ First Load JS shared by all             103 kB
+  ├ chunks/1255-d8a1861c775d9bcc.js      46.3 kB
+  ├ chunks/4bd1b696-100b9d70ed4e49c1.js  54.2 kB
+  └ other shared chunks (total)          2.01 kB
+
+
+ƒ Middleware                             34.4 kB
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+

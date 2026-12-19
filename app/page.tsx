@@ -149,8 +149,12 @@ export default async function LandingPage() {
                   <strong className="font-semibold">Ready for your table</strong>
                 </div>
                 <div className="flex items-center gap-3 text-[var(--tf-muted)]">
-                  <span aria-hidden="true" className="h-5 w-5 shrink-0 rounded-full border-2 border-[var(--tf-primary-light)]" />
+                  <span aria-hidden="true" className="h-5 w-5 shrink-0 rounded-full border-2 border-[var(--tf-line)]" />
                   <span>Served</span>
+                </div>
+                <div className="flex items-center gap-3 text-[var(--tf-muted)]">
+                  <span aria-hidden="true" className="h-5 w-5 shrink-0 rounded-full border-2 border-[var(--tf-line)]" />
+                  <span>Loyalty stamp</span>
                 </div>
               </div>
 
@@ -216,7 +220,15 @@ export default async function LandingPage() {
       <footer className="mx-auto flex max-w-[1120px] flex-wrap items-center justify-between gap-4 py-6 pl-[max(1.25rem,env(safe-area-inset-left))] pr-[max(1.25rem,env(safe-area-inset-right))] text-[13px] text-[var(--tf-muted)] md:px-8 md:py-8 md:text-[14px]">
         <div className="flex items-center gap-3">
           <Logo variant="mark" theme="light" size={24} />
-          <span>{venueName ? `${venueName} · DineLoop, by Syntex Flow` : 'DineLoop, by Syntex Flow'}</span>
+          {venueName ? (
+            <span className="flex flex-wrap items-center gap-x-2">
+              <span className="font-medium text-[var(--tf-ink)]">{venueName}</span>
+              <span aria-hidden="true">·</span>
+              <span>DineLoop, by Syntex Flow</span>
+            </span>
+          ) : (
+            <span>DineLoop, by Syntex Flow</span>
+          )}
         </div>
         <Link
           href="/login"
