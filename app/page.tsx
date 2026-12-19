@@ -82,7 +82,7 @@ export default async function LandingPage() {
             href="#features"
             className="hidden min-h-[44px] items-center rounded-md px-1 transition-colors hover:text-[var(--tf-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-primary-text)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--tf-surface)] md:inline-flex"
           >
-            What's inside
+            What&apos;s inside
           </a>
           <Link
             href="/login"
@@ -103,7 +103,7 @@ export default async function LandingPage() {
               Scan. Order. Come back.
             </h1>
             <p className="m-0 text-[17px] leading-[1.55] text-[var(--tf-muted)] md:text-[20px]">
-              Guests order from their phone, your kitchen sees it the moment it's placed, and you run the whole floor from one calm screen. Built for cafés, restaurants and bakeries.
+              Guests order from their phone, your kitchen sees it the moment it&apos;s placed, and you run the whole floor from one calm screen. Built for cafés, restaurants and bakeries.
             </p>
             <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-5">
               <Link
@@ -125,7 +125,7 @@ export default async function LandingPage() {
             <div className="flex flex-col gap-3 rounded-[24px] border border-[var(--tf-line)] bg-[var(--tf-surface)] p-5 md:min-h-[520px] md:gap-[18px] md:rounded-[34px] md:border-0 md:px-[22px] md:py-7">
               <div className="text-[12px] text-[var(--tf-muted)] md:text-[13px]">Order #105 · Table T7</div>
               <div className="font-serif text-[24px] font-medium leading-[1.1] text-[var(--tf-primary)] md:text-[28px]">
-                Your food's on its way
+                Your food&apos;s on its way
               </div>
               <div className="h-2 rounded-full bg-[var(--tf-accent)]">
                 <div className="h-2 w-2/3 rounded-full bg-[var(--tf-primary)]" />
