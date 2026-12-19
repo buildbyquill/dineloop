@@ -1226,6 +1226,63 @@ test('a ready order asks the guest and only the owning guest can confirm service
   await resetState();
 });
 
+test('guest can confirm a ready order directly (no staff-served step)', async () => {
+  await resetState();
+  const guestToken = 'guest_ready_received_01';
+  const order = await placeTestOrder(16, guestToken);
+
+  for (const action of ['start_preparation', 'mark_ready']) {
+    const response = await mutate({ type: 'TRANSITION_ORDER', role: 'kitchen', orderId: order.id, action });
+    assert.equal(response.status, 200, `${action}: ${JSON.stringify(response.data)}`);
+  }
+
+  const before = await state();
+  assert.equal(before.orders.find((entry) => entry.id === order.id).status, 'ready');
+
+  // Confirm straight from READY: READY → RECEIVED, servedAt recorded.
+  const received = await mutate(
+    { type: 'CONFIRM_ORDER_RECEIVED', role: 'customer', orderId: order.id },
+    { 'x-guest-token': guestToken },
+  );
+  assert.equal(received.status, 200, JSON.stringify(received.data));
+  const receivedOrder = received.data.orders.find((entry) => entry.id === order.id);
+  assert.equal(receivedOrder.status, 'received');
+  assert.equal(receivedOrder.servedResponse, 'received');
+  assert.ok(receivedOrder.receivedAt, 'receivedAt must be set');
+  assert.ok(receivedOrder.servedAt, 'servedAt must be set when confirming from READY');
+
+  const snapshot = await state();
+  const confirmations = snapshot.notifications.filter((entry) => entry.id === `order-received:${order.id}`);
+  assert.equal(confirmations.length, 1, 'one confirmation notification per order');
+  assert.equal(snapshot.orders.find((entry) => entry.id === order.id).status, 'received');
+  await resetState();
+});
+
+test('guest cannot confirm received from new or preparing order', async () => {
+  await resetState();
+  const guestToken = 'guest_ready_received_02';
+  const order = await placeTestOrder(7, guestToken);
+
+  // From NEW
+  const fromNew = await mutate(
+    { type: 'CONFIRM_ORDER_RECEIVED', role: 'customer', orderId: order.id },
+    { 'x-guest-token': guestToken },
+  );
+  assert.equal(fromNew.status, 409, 'CONFIRM_ORDER_RECEIVED from NEW must be rejected');
+  assert.equal(fromNew.data.error.code, 'INVALID_TRANSITION');
+
+  // From PREPARING
+  const prep = await mutate({ type: 'TRANSITION_ORDER', role: 'kitchen', orderId: order.id, action: 'start_preparation' });
+  assert.equal(prep.status, 200);
+  const fromPreparing = await mutate(
+    { type: 'CONFIRM_ORDER_RECEIVED', role: 'customer', orderId: order.id },
+    { 'x-guest-token': guestToken },
+  );
+  assert.equal(fromPreparing.status, 409, 'CONFIRM_ORDER_RECEIVED from PREPARING must be rejected');
+  assert.equal(fromPreparing.data.error.code, 'INVALID_TRANSITION');
+  await resetState();
+});
+
 test('menu availability can be paused in bulk, duplicated, and QR links are generated', async () => {
   await resetState();
   const before = await state();
@@ -2754,7 +2811,7 @@ test('post-sign-in redirects and public landing/demo route behavior', async () =
   assert.equal(landingBefore.status, 200);
   const landingBeforeHtml = await landingBefore.text();
   assert.match(landingBeforeHtml, /Scan\. Order\. Come back\./);
-  assert.match(landingBeforeHtml, /DineLoop, by Syntex Flow/);
+  assert.match(landingBeforeHtml, /Guests order from their phone/);
   assert.doesNotMatch(landingBeforeHtml, /Reset demo data|Sandbox payments only|Supabase connected|Current role:/);
 
   const demoRoute = await fetch(`${BASE}/demo`);

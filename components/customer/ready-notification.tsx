@@ -10,8 +10,10 @@ import { cn, formatTime } from '@/lib/utils';
 
 /**
  * Customer-facing ready notification. The kitchen marks an order READY and the
- * guest is asked whether it reached the table. "Yes" moves READY → SERVED;
- * "Not yet" keeps the order READY and raises one deduped staff alert.
+ * guest is asked whether it reached the table. "Yes, it's here" calls
+ * CONFIRM_ORDER_RECEIVED which moves READY → RECEIVED (domain change 1,
+ * spec section 8). "Not yet" keeps the order READY and raises one deduped
+ * staff alert.
  *
  * Derived from order state rather than notification records: guest snapshots
  * intentionally carry no staff notifications.
@@ -28,36 +30,38 @@ export function ReadyNotification({
   const { mutate } = useTableFlow();
   const { pushToast } = useToast();
   const [busy, setBusy] = useState<'yes' | 'not_yet' | null>(null);
-  const [answered, setAnswered] = useState<'served' | 'not_yet' | null>(null);
+  const [answered, setAnswered] = useState<'received' | 'not_yet' | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
-  if (answered === 'served') {
+  if (answered === 'received') {
     return (
       <div
         role="status"
+        aria-live="polite"
         className={cn(
           'flex items-center gap-2 rounded-card border border-success/25 bg-success/10 px-4 py-3 text-sm font-semibold text-success',
           className,
         )}
       >
-        <CheckCircle2 size={17} /> Served — thank you! The restaurant team has been notified.
+        <CheckCircle2 size={17} />
+        <span>Order received — Enjoy your meal!</span>
       </div>
     );
   }
 
   if (order.status !== 'ready') return null;
 
-  async function confirmServed() {
+  async function confirmReceived() {
     setBusy('yes');
     setMessage(null);
-    const result = await mutate({ type: 'CONFIRM_ORDER_SERVED', role: 'customer', orderId: order.id });
+    const result = await mutate({ type: 'CONFIRM_ORDER_RECEIVED', role: 'customer', orderId: order.id });
     setBusy(null);
     if (result.ok) {
-      setAnswered('served');
-      setMessage('Thanks! We have let the team know your order reached the table.');
-      pushToast({ tone: 'success', title: `Order #${order.orderNumber} confirmed served` });
+      setAnswered('received');
+      setMessage('Enjoy your meal!');
+      pushToast({ tone: 'success', title: `Order #${order.orderNumber} received` });
     } else {
-      const msg = result.error ?? 'Could not confirm service. Please try again.';
+      const msg = result.error ?? 'Could not confirm receipt. Please try again.';
       setMessage(msg);
       pushToast({ tone: 'error', title: 'Could not confirm', description: msg });
     }
@@ -114,9 +118,9 @@ export function ReadyNotification({
       </div>
 
       <div className={cn('flex flex-col gap-2 sm:flex-row', compact ? 'mt-3' : 'mt-4')}>
-        <Button onClick={() => void confirmServed()} disabled={busy !== null} size={compact ? 'sm' : 'default'}>
+        <Button onClick={() => void confirmReceived()} disabled={busy !== null} size={compact ? 'sm' : 'default'}>
           {busy === 'yes' ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
-          {busy === 'yes' ? 'Confirming…' : isPickupStyle ? 'Yes, picked up' : "Yes, it's served"}
+          {busy === 'yes' ? 'Confirming…' : isPickupStyle ? 'Yes, picked up' : "Yes, it's here"}
         </Button>
         <Button
           variant="secondary"

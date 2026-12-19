@@ -962,14 +962,19 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
       // Double taps are idempotent: keep the first timestamp and never emit a
       // second confirmation notification.
       if (order.status === 'received') return snapshot;
-      if (order.status !== 'served') {
-        throw new DomainError('INVALID_TRANSITION', 'Only a served order can be marked as received.', 409);
+      if (order.status !== 'ready' && order.status !== 'served') {
+        throw new DomainError('INVALID_TRANSITION', 'Only a ready or served order can be marked as received.', 409);
       }
       const now = new Date().toISOString();
       order.status = 'received';
       order.receivedAt = now;
       order.servedResponse = 'received';
       order.servedResponseAt = now;
+      // If the guest confirms straight from READY (without staff marking served),
+      // record servedAt so the kitchen loop is closed.
+      if (order.servedAt === null) {
+        order.servedAt = now;
+      }
       resolveGuestServiceAlerts(snapshot, order.id, now);
       emitNotification(snapshot, {
         event: 'order_received',
