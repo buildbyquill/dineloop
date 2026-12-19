@@ -7,6 +7,7 @@ import { useToast } from '@/components/providers/toast-provider';
 import { PageSkeleton } from '@/components/shared/ui-bits';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { BusinessType, FulfilmentMode, MenuItem, RestaurantSettings, ThemePresetId } from '@/lib/domain/types';
 import { ALLOWED_FULFILMENT_MODES, BUSINESS_TYPE_LABELS, DEFAULT_FULFILMENT_MODES, FULFILMENT_LABELS } from '@/lib/domain/rules';
 import { THEME_PRESETS } from '@/lib/theme/presets';
@@ -145,6 +146,16 @@ export default function AdminSettingsPage() {
         </div>
       </section>
 
+      <Tabs defaultValue="brand" className="mt-2">
+        <TabsList className="grid w-full grid-cols-2 gap-1 sm:flex sm:w-auto sm:flex-wrap">
+          <TabsTrigger value="brand">Brand &amp; setup</TabsTrigger>
+          <TabsTrigger value="billing">Billing</TabsTrigger>
+          <TabsTrigger value="guests">Guest experience</TabsTrigger>
+          <TabsTrigger value="operations">Operations</TabsTrigger>
+          <TabsTrigger value="payments">Payments</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="brand">
       <Card title="Business & fulfilment" description="One shared app for restaurants, cafés and bakeries. The restaurant table flow stays the default.">
         <div className="grid gap-5 sm:grid-cols-2">
           <div>
@@ -233,7 +244,9 @@ export default function AdminSettingsPage() {
           <p className="mt-2 text-xs text-muted">Display mode is remembered on this device. The brand palette is shared with all staff and guests.</p>
         </div>
       </Card>
+        </TabsContent>
 
+        <TabsContent value="billing">
       <Card title="Billing & tax" description="Applied automatically to every order.">
         <div className="grid gap-5 sm:grid-cols-2">
           <div>
@@ -282,7 +295,9 @@ export default function AdminSettingsPage() {
           <ToggleRow label="Tipping" description="Allow guests to add an optional tip on the bill." checked={current.tippingEnabled} onChange={(value) => update('tippingEnabled', value)} />
         </div>
       </Card>
+        </TabsContent>
 
+        <TabsContent value="guests">
       <Card title="Customer experience" description="Wi-Fi, loyalty, specials and optional guest links.">
         <div className="divide-y divide-line">
           <div className="pb-5">
@@ -412,7 +427,9 @@ export default function AdminSettingsPage() {
           </div>
         </div>
       </Card>
+        </TabsContent>
 
+        <TabsContent value="operations">
       <Card title="Operations" description="Timing alerts and staff defaults.">
         <div className="divide-y divide-line">
           <div className="pb-5">
@@ -477,7 +494,9 @@ export default function AdminSettingsPage() {
           </div>
         </div>
       </Card>
+        </TabsContent>
 
+        <TabsContent value="payments">
       <Card title="Payments" description="Demo payment routing for this restaurant.">
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
@@ -507,6 +526,8 @@ export default function AdminSettingsPage() {
           <p>Sandbox only. Gateway keys and secrets are environment variables on the server; they are never stored in restaurant settings or shown on this page.</p>
         </div>
       </Card>
+        </TabsContent>
+      </Tabs>
 
       <section className="mt-5 flex flex-wrap items-center gap-3 rounded-card border border-line bg-card p-5">
         <Button onClick={() => void save()} disabled={busy}>{busy ? 'Saving…' : 'Save settings'}</Button>

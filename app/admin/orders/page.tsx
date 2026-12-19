@@ -9,24 +9,19 @@ import { useToast } from '@/components/providers/toast-provider';
 import { EmptyState, Money, PageSkeleton, StatusBadge } from '@/components/shared/ui-bits';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { can, isActiveOrder, type OrderAction } from '@/lib/domain/rules';
 import type { Order, OrderStatus } from '@/lib/domain/types';
 import { cn, formatINR, formatTime } from '@/lib/utils';
 
-type OrderFilter = OrderStatus | 'all' | 'active' | 'delayed' | 'unpaid';
+type OrderFilter = OrderStatus | 'all' | 'active' | 'delayed' | 'unpaid' | 'history';
 
 const filters: Array<{ id: OrderFilter; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'active', label: 'Active' },
-  { id: 'new', label: 'New' },
-  { id: 'preparing', label: 'Preparing' },
-  { id: 'ready', label: 'Ready' },
-  { id: 'served', label: 'Served' },
-  { id: 'received', label: 'Received' },
-  { id: 'closed', label: 'Closed' },
-  { id: 'cancelled', label: 'Cancelled' },
+  { id: 'unpaid', label: 'Payments' },
   { id: 'delayed', label: 'Delayed' },
-  { id: 'unpaid', label: 'Unpaid' },
+  { id: 'history', label: 'History' },
 ];
 
 function AdminOrdersContent() {
@@ -56,6 +51,7 @@ function AdminOrdersContent() {
         if (filter === 'active') { if (!isActiveOrder(order)) return false; }
         else if (filter === 'delayed') { if (!order.delayed) return false; }
         else if (filter === 'unpaid') { if (order.status === 'cancelled' || order.paymentStatus === 'paid') return false; }
+        else if (filter === 'history') { if (!['closed', 'received', 'cancelled'].includes(order.status)) return false; }
         else if (filter !== 'all' && order.status !== filter) return false;
 
         const term = search.trim().toLowerCase();

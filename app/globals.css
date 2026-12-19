@@ -1,19 +1,20 @@
+/* DineLoop warm identity - friendly, professional, inviting */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* DineLoop neutral identity (default). Brand presets below only swap tokens. */
+/* DineLoop warm identity (default). Brand presets below only swap tokens. */
 :root {
-  --tf-primary: 31 41 55;
-  --tf-primary-dark: 15 23 42;
-  --tf-primary-text: 31 41 55;
-  --tf-accent: 226 232 240;
-  --tf-surface: 248 250 252;
-  --tf-card: 255 255 255;
-  --tf-line: 226 232 240;
-  --tf-ink: 15 23 42;
-  --tf-muted: 100 116 139;
-  --border: #e2e8f0;
+  --tf-primary: 105 65 38;        /* Warm brown - primary brand color */
+  --tf-primary-dark: 75 45 24;    /* Darker brown for depth */
+  --tf-primary-text: 85 55 25;    /* Primary text color */
+  --tf-accent: 235 212 182;       /* Cream accent - warm and soft */
+  --tf-surface: 252 248 240;      /* Warm off-white - backgrounds */
+  --tf-card: 255 255 255;         /* Clean white cards */
+  --tf-line: 180 155 120;         /* Soft divider color */
+  --tf-ink: 45 25 10;             /* Deep ink text - highly readable */
+  --tf-muted: 120 85 60;          /* Muted/traceable text */
+  --border: #e5d6c8;              /* Warm border color */
   color-scheme: light;
 }
 
@@ -63,19 +64,20 @@ html[data-brand='bakery'] {
 }
 
 html[data-theme='dark'] {
-  --tf-primary: 51 65 85;
-  --tf-primary-dark: 30 41 59;
-  --tf-primary-text: 148 163 184;
-  --tf-accent: 30 41 59;
-  --tf-surface: 15 23 42;
-  --tf-card: 17 24 39;
-  --tf-line: 31 41 55;
-  --tf-ink: 241 245 249;
-  --tf-muted: 148 163 184;
-  --border: #1f2937;
+  --tf-primary: 65 45 25;         /* Warm dark brown */
+  --tf-primary-dark: 40 25 15;
+  --tf-primary-text: 150 120 80;  /* Warm off-white text */
+  --tf-accent: 100 75 50;         /* Warm amber accent */
+  --tf-surface: 22 20 18;         /* Warm dark surface */
+  --tf-card: 32 30 28;            /* Warm card background */
+  --tf-line: 80 65 45;            /* Warm divider */
+  --tf-ink: 245 240 230;          /* Warm off-white ink */
+  --tf-muted: 100 80 60;          /* Muted warm text */
+  --border: #3d362f;
   color-scheme: dark;
 }
 
+/* Dark themes with brand overrides */
 html[data-brand='restaurant'][data-theme='dark'] {
   --tf-primary: 4 120 87;
   --tf-primary-dark: 6 95 70;

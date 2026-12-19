@@ -229,9 +229,9 @@ export default function AdminOverviewPage() {
     <div>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">Live operations</p>
-          <h1 className="mt-0.5 text-2xl font-semibold tracking-tight text-ink">Good day, Manager</h1>
-          <p className="mt-1 text-sm text-muted">Ready orders, guest requests and insights for {snapshot.restaurant.name}.</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--tf-muted)]">Live operations</p>
+          <h1 className="mt-0.5 text-2xl font-semibold tracking-tight text-[var(--tf-ink)]">Good day, Manager</h1>
+          <p className="mt-1 text-sm text-[var(--tf-muted)]">Ready orders, guest requests and insights for {snapshot.restaurant.name}.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -283,7 +283,7 @@ export default function AdminOverviewPage() {
           <CardHeader>
             <div>
               <CardTitle>Cash awaiting confirmation</CardTitle>
-              <p className="mt-0.5 text-xs text-muted">Confirm only after physically collecting the cash at reception. The bill stays unsettled until you do.</p>
+              <p className="mt-0.5 text-xs text-[var(--tf-muted)]">Confirm only after physically collecting the cash at reception. The bill stays unsettled until you do.</p>
             </div>
             <span className="rounded-full bg-amber/25 px-2.5 py-1 text-xs font-semibold text-[#7a551c]">
               {cashPendingPayments.length} pending
@@ -297,11 +297,11 @@ export default function AdminOverviewPage() {
                 return (
                   <article key={payment.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber/40 bg-card p-3.5">
                     <div>
-                      <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-ink">
+                      <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-[var(--tf-ink)]">
                         <span>Table {table?.label ?? '—'} · {formatINR(payment.amountPaise)}</span>
                         <StatusBadge status="cash_pending" kind="payment" />
                       </div>
-                      <div className="mt-0.5 text-xs text-muted">
+                      <div className="mt-0.5 text-xs text-[var(--tf-muted)]">
                         Requested {formatTime(payment.createdAt)} · Receipt {payment.receiptNumber ?? '—'}
                       </div>
                     </div>
@@ -321,12 +321,12 @@ export default function AdminOverviewPage() {
           <CardHeader>
             <div>
               <CardTitle>Guest assistance queue</CardTitle>
-              <p className="mt-0.5 text-xs text-muted">Water, bill, cutlery and staff requests from tables.</p>
+              <p className="mt-0.5 text-xs text-[var(--tf-muted)]">Water, bill, cutlery and staff requests from tables.</p>
             </div>
             <button
               type="button"
               onClick={() => setShowResolved((value) => !value)}
-              className="text-xs font-semibold text-forestText hover:underline"
+              className="text-xs font-semibold text-[var(--tf-primary)] hover:underline"
             >
               {showResolved ? 'Hide resolved' : `Resolved (${snapshot.assistance.filter((r) => r.status === 'resolved').length})`}
             </button>
@@ -344,11 +344,11 @@ export default function AdminOverviewPage() {
                       key={request.id}
                       className={cn(
                         'flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5',
-                        escalated ? 'border-terracotta/60 bg-terracotta/5' : 'border-line bg-surface/40',
+                        escalated ? 'border-terracotta/60 bg-terracotta/5' : 'border-line bg-[var(--tf-surface)]',
                       )}
                     >
                       <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-ink">
+                        <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-[var(--tf-ink)]">
                           <span>Table {tableLabel(request.tableId)} · {requestTypeLabel[request.requestType]}</span>
                           {escalated && (
                             <span className="rounded-full bg-terracotta/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-terracotta">
@@ -361,7 +361,7 @@ export default function AdminOverviewPage() {
                             </span>
                           )}
                         </div>
-                        <div className="mt-0.5 text-xs text-muted">
+                        <div className="mt-0.5 text-xs text-[var(--tf-muted)]">
                           {request.note || 'No note'} · {formatTime(request.createdAt)}
                         </div>
                       </div>
@@ -384,10 +384,10 @@ export default function AdminOverviewPage() {
 
             {showResolved && resolvedRequests.length > 0 && (
               <div className="mt-4 border-t border-line pt-3">
-                <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">Recently resolved</div>
+                <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--tf-muted)]">Recently resolved</div>
                 <div className="space-y-1.5">
                   {resolvedRequests.map((request) => (
-                    <div key={request.id} className="flex items-center justify-between gap-2 rounded-lg bg-surface/50 px-3 py-2 text-xs text-muted">
+                    <div key={request.id} className="flex items-center justify-between rounded-lg bg-[var(--tf-surface)]/50 px-3 py-2 text-xs text-[var(--tf-muted)]">
                       <span>Table {tableLabel(request.tableId)} · {requestTypeLabel[request.requestType]}</span>
                       <span>{formatTime(request.resolvedAt ?? request.createdAt)}</span>
                     </div>
@@ -401,8 +401,8 @@ export default function AdminOverviewPage() {
         <Card>
           <CardHeader>
             <div>
-              <CardTitle>Ready &amp; serving queue</CardTitle>
-              <p className="mt-0.5 text-xs text-muted">Mark kitchen-ready orders served and close finished tables.</p>
+              <CardTitle>Ready & serving queue</CardTitle>
+              <p className="mt-0.5 text-xs text-[var(--tf-muted)]">Mark kitchen-ready orders served and close finished tables.</p>
             </div>
             <span className="rounded-full bg-amber/20 px-2.5 py-1 text-xs font-semibold text-[#7a551c]">
               {readyOrders.length} ready
@@ -418,12 +418,12 @@ export default function AdminOverviewPage() {
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-semibold text-ink">Order #{order.orderNumber} · {orderWhere(order)}</span>
-                          {order.isComplimentary && <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold uppercase text-forestText">Loyalty</span>}
-                          {order.isPreorder && <span className="rounded-full bg-forest/15 px-2 py-0.5 text-[10px] font-bold uppercase text-forestText">Preorder</span>}
+                          <span className="text-sm font-semibold text-[var(--tf-ink)]">Order #{order.orderNumber} · {orderWhere(order)}</span>
+                          {order.isComplimentary && <span className="rounded-full bg-forest/15 px-2 py-0.5 text-[10px] font-bold uppercase text-[var(--tf-ink)]">Loyalty</span>}
+                          {order.isPreorder && <span className="rounded-full bg-forest/15 px-2 py-0.5 text-[10px] font-bold uppercase text-[var(--tf-ink)]">Preorder</span>}
                           <StatusBadge status={order.status} />
                         </div>
-                        <div className="mt-1 text-xs text-muted">
+                        <div className="mt-1 text-xs text-[var(--tf-muted)]">
                           Ready {order.readyAt ? formatTime(order.readyAt) : ''} · {elapsedMinutes(order.readyAt ?? order.createdAt)} min waiting · {order.items.map((item) => `${item.quantity}× ${item.name}`).join(', ')}
                         </div>
                       </div>
@@ -434,15 +434,15 @@ export default function AdminOverviewPage() {
                   </article>
                 ))}
                 {servedOrders.map((order) => (
-                  <article key={order.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface/40 p-3.5">
+                  <article key={order.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-[var(--tf-surface)]/40 p-3.5">
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-ink">Order #{order.orderNumber} · {orderWhere(order)}</span>
-                        {order.isComplimentary && <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold uppercase text-forestText">Loyalty</span>}
+                        <span className="text-sm font-semibold text-[var(--tf-ink)]">Order #{order.orderNumber} · {orderWhere(order)}</span>
+                        {order.isComplimentary && <span className="rounded-full bg-forest/15 px-2 py-0.5 text-[10px] font-bold uppercase text-[var(--tf-ink)]">Loyalty</span>}
                         <StatusBadge status={order.status} />
                         <StatusBadge status={order.paymentStatus} kind="payment" />
                       </div>
-                      <div className="mt-1 text-xs text-muted">
+                      <div className="mt-1 text-xs text-[var(--tf-muted)]">
                         Served {order.servedAt ? formatTime(order.servedAt) : ''} · <Money paise={order.totalPaise} />
                       </div>
                     </div>
@@ -461,7 +461,7 @@ export default function AdminOverviewPage() {
         <Card className="xl:col-span-2">
           <CardHeader>
             <CardTitle>Orders by status</CardTitle>
-            <span className="text-xs text-muted">All recorded orders</span>
+            <span className="text-xs text-[var(--tf-muted)]">All recorded orders</span>
           </CardHeader>
           <CardContent className="h-64">
             <ResponsiveContainer width="100%" height="100%">
@@ -481,7 +481,7 @@ export default function AdminOverviewPage() {
         <Card>
           <CardHeader>
             <CardTitle>Payment mix</CardTitle>
-            <span className="text-xs text-muted">Order payment status</span>
+            <span className="text-xs text-[var(--tf-muted)]">Order payment status</span>
           </CardHeader>
           <CardContent className="flex h-64 items-center justify-center">
             {paymentSeries.length === 0 ? (
@@ -502,71 +502,7 @@ export default function AdminOverviewPage() {
         </Card>
       </div>
 
-      <div className="mt-6 grid gap-4 xl:grid-cols-3">
-        <Card className="xl:col-span-2">
-          <CardHeader>
-            <CardTitle>Live orders</CardTitle>
-            <span className="text-xs text-muted">{activeOrders.length} need attention</span>
-          </CardHeader>
-          <CardContent>
-            {activeOrders.length === 0 ? (
-              <EmptyState title="All caught up" description="There are no active orders right now." />
-            ) : (
-              <div className="space-y-2">
-                {activeOrders.map((order) => (
-                  <Link
-                    key={order.id}
-                    href={`/admin/orders?order=${order.id}`}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line p-3 transition-colors hover:border-forest/30 hover:bg-accent/20"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-surface text-xs font-bold text-forestText">{orderBadgeCode(order)}</div>
-                      <div>
-                        <div className="flex items-center gap-2 text-sm font-semibold text-ink">
-                          <span>Order #{order.orderNumber}</span>
-                          {order.isComplimentary && <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold uppercase text-forestText">Loyalty</span>}
-                          {order.isPreorder && <span className="rounded-full bg-forest/15 px-2 py-0.5 text-[10px] font-bold uppercase text-forestText">Preorder</span>}
-                          {order.delayed && <span className="rounded-full bg-amber/25 px-2 py-0.5 text-[10px] font-bold uppercase text-[#7a551c]">Delayed</span>}
-                        </div>
-                        <div className="text-xs text-muted">{orderWhere(order)} · {order.items.reduce((sum, item) => sum + item.quantity, 0)} items · {formatTime(order.createdAt)}</div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <span className="flex items-center gap-1 text-xs text-muted"><Clock3 size={13} /> {elapsedMinutes(order.createdAt)}m</span>
-                      <StatusBadge status={order.status} />
-                      <Money paise={order.totalPaise} className="text-sm font-semibold text-ink" />
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Recorded revenue</CardTitle>
-            <span className="text-xs text-muted">Successful payments by day</span>
-          </CardHeader>
-          <CardContent className="h-52">
-            {metrics.revenueSeries.length === 0 ? (
-              <EmptyState title="No successful payments yet" />
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={metrics.revenueSeries} margin={{ top: 4, right: 8, bottom: 0, left: -20 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E7E5DF" />
-                  <XAxis dataKey="day" tick={{ fontSize: 11, fill: '#747770' }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fontSize: 11, fill: '#747770' }} axisLine={false} tickLine={false} />
-                  <Tooltip formatter={(value: unknown) => formatINR(Number(value ?? 0) * 100)} />
-                  <Bar dataKey="revenue" fill="#153C35" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      <div className="mt-6 flex items-center gap-2 rounded-card border border-line bg-card p-4 text-xs text-muted">
+      <div className="mt-6 flex items-center gap-2 rounded-card border border-line bg-card p-4 text-xs text-[var(--tf-muted)]">
         <Users size={14} /> All figures above are derived from seeded and live demo records. No real payment or customer data is used.
       </div>
     </div>
@@ -575,17 +511,17 @@ export default function AdminOverviewPage() {
 
 function KpiCard({ icon: Icon, label, value, hint }: { icon: typeof ReceiptText; label: string; value: string; hint: string }) {
   return (
-    <Card className="border-t-2 border-t-forest/15 p-5">
+    <Card className="border-t-2 border-t-[var(--tf-primary)]/15 p-5">
       <div className="flex items-start justify-between gap-3">
-        <span className="text-xs font-semibold uppercase tracking-wide text-muted">{label}</span>
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent/60 text-forestText">
+        <span className="text-xs font-semibold uppercase tracking-wide text-[var(--tf-muted)]">{label}</span>
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--tf-primary)]/60 text-[var(--tf-ink)]">
           <Icon size={17} aria-hidden="true" />
         </span>
       </div>
       <div className="mt-4 font-display text-[28px] font-semibold leading-none tracking-tight text-ink tabular-nums">
         {value}
       </div>
-      <div className="mt-2 text-xs leading-relaxed text-muted">{hint}</div>
+      <div className="mt-2 text-xs leading-relaxed text-[var(--tf-muted)]">{hint}</div>
     </Card>
   );
 }
