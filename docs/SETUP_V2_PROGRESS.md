@@ -3,7 +3,7 @@ Branch: feat/cafe-setup-v2. Started: 2026-12-19
 ## Tasks
 - [x] T01 Migration file: claims table with RLS on and no policies; staff phone and must-change-password fields if missing (section 3)
 - [x] T02 Password policy module, common-password list, temporary password generator; unit tests
-- [ ] T03 Claim service and API routes (verify code, create account), rate limits, routes 404 after claim; contract tests
+- [x] T03 Claim service and API routes (verify code, create account), rate limits, routes 404 after claim; contract tests
 - [ ] T04 Server enforcement of must-change-password, `/account/password` page and API; tests
 - [ ] T05 Claim UI screens A and B and the done-for-you toggle; Playwright
 - [ ] T06 `scripts/new-cafe.mjs` creates the claim code (hash stored, code written only to the gitignored credentials file); update `docs/ADD_A_CAFE.md`; tests; full test and build
@@ -30,8 +30,13 @@ Branch: feat/cafe-setup-v2. Started: 2026-12-19
 - 2026-12-19 T01: Created migration file `supabase/migrations/20261219000001_cafe_setup_v2.sql` with claims table (RLS on, no policies) and staff table updates for phone and must_change_password.
 - 2026-12-19 T02: Common-password check blocks a password containing a known weak base (not just exact matches), because `password12345` must be rejected. Temporary passwords are 14 characters, use global crypto (works in Node and browser), and are regenerated until they pass the policy.
 - 2026-12-19 T02: Uncommitted, unrelated pre-existing work (self-service signup UI/routes, demo requests, privacy/terms, assistance dedupe test, auto-reformatted tsconfig) was left untouched and excluded from the T02 commit, per "do not edit unrelated files". Pre-existing lint warnings in HEAD were not introduced by this task.
+- 2026-12-19 T03: Corrected T01 migration: removed the plaintext `code` column (only `code_hash` is stored) and added phone/must-change-password to the production `public.staff` table as well as the legacy `staff_accounts` table.
+- 2026-12-19 T03: Claim state uses a local server-only JSON store (`TF_CLAIM_STORE_DIR` overrides it in tests) and the existing Supabase service-role path in production. A verified code returns a 10-minute HMAC token; the final mutation rechecks the code and owner before consuming it.
+- 2026-12-19 T03: Five wrong-code attempts per IP per 10 minutes are tracked in-process. A shared SQL-backed limiter can replace this before multi-instance deployment; no remote service was touched.
+- 2026-12-19 T03: Added `tests/ts-loader.mjs` so `node --test` can resolve the project's `@/` alias and extensionless TS imports without changing app imports.
 ## Blockers
 - None so far.
 ## Results log
 - T01: migration file written, typecheck pass, lint 0 new.
 - T02: `node --test tests/passwords.test.mjs` 5 pass / 0 fail; `npm run typecheck` pass; `npm run lint` 0 errors, 11 pre-existing warnings (none in passwords.ts or passwords.test.mjs).
+- T03: `node --test tests/claim-contracts.test.mjs` 8 pass / 0 fail; `npm run typecheck` pass; `npm run lint` 0 errors, same 11 pre-existing warnings (none in claim files).
