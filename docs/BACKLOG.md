@@ -88,3 +88,12 @@ this list blocks serving a single café with cash payments.
 - **No image uploads.** Menu items use URLs from the starter menu; there is no
   upload pipeline or image optimisation step.
 - **No multi-language menu or tax configuration.**
+
+
+## Phase 2 Backlog Notes
+- Popular badge uses existing `item.featured` flag.
+- Specials today uses `snapshot.restaurant.settings.specials`.
+- Removed all disallowed sections per section 4.1.
+- Cart undo toast duration set to 5s.
+- Quantity capped at 10.
+- Glass effect only on sticky cart bar.
