@@ -85,6 +85,8 @@ export function readCredentials(filePath) {
   const text = fs.readFileSync(filePath, 'utf8');
   const accounts = {};
   let sessionSecret = '';
+  let claimCode = '';
+  let doneForYou = false;
   const generatedAt = /^# Generated:\s*(.+)$/m.exec(text)?.[1]?.trim() ?? '';
   for (const line of text.split(/\r?\n/)) {
     const secret = /^session_secret\s+(\S+)\s*$/.exec(line.trim());
@@ -92,20 +94,32 @@ export function readCredentials(filePath) {
       sessionSecret = secret[1];
       continue;
     }
+    const claim = /^claim_code\s+(\S+)\s*$/.exec(line.trim());
+    if (claim) {
+      claimCode = claim[1];
+      continue;
+    }
+    const setupMode = /^done_for_you\s+(true|false)\s*$/i.exec(line.trim());
+    if (setupMode) {
+      doneForYou = setupMode[1].toLowerCase() === 'true';
+      continue;
+    }
     const match = /^(owner|manager|kitchen)\s+(\S+)\s+(.+)$/.exec(line.trim());
     if (match) accounts[match[1]] = { email: match[2], password: match[3] };
   }
-  return { accounts, sessionSecret, generatedAt };
+  return { accounts, sessionSecret, claimCode, doneForYou, generatedAt };
 }
 
-export function writeCredentials(filePath, { slug, restaurantId, accounts, sessionSecret, generatedAt }) {
+export function writeCredentials(filePath, { slug, restaurantId, accounts, sessionSecret, claimCode, doneForYou, generatedAt }) {
   const lines = [
     '# DineLoop café credentials - PRIVATE. Gitignored (.local/), mode 600.',
     `# Generated: ${generatedAt ?? new Date().toISOString()}`,
     `# Café: ${slug} (${restaurantId})`,
-    '# Give these to the café owner over a secure channel. Require password change at first login.',
+    '# Give the claim code to the café owner over a secure channel.',
     '',
   ];
+  if (claimCode) lines.push(`claim_code ${claimCode}`);
+  lines.push(`done_for_you ${doneForYou === true}`);
   for (const role of ['owner', 'manager', 'kitchen']) {
     const account = accounts[role];
     if (!account) continue;

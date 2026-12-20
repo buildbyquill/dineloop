@@ -21,7 +21,7 @@ const EXPIRED_CODE = 'CAFE-EXPIRED-0001';
 const USED_CODE = 'CAFE-USED-00000001';
 const RESTAURANT_ID = 'rest_test_cafe';
 
-function writeClaims() {
+function writeClaims(doneForYou = true) {
   writeFileSync(
     path.join(dir, 'cafe-claims.json'),
     JSON.stringify(
@@ -29,6 +29,7 @@ function writeClaims() {
         {
           codeHash: hashClaimCode(VALID_CODE),
           restaurantId: RESTAURANT_ID,
+          doneForYou,
           expiresAt: new Date(now + 60 * 60_000).toISOString(),
           usedAt: null,
           createdAt: new Date(now - 60_000).toISOString(),
@@ -80,9 +81,36 @@ test('claim code verifies once without consuming and returns a short-lived token
   const second = await verifyClaimCode(VALID_CODE, '203.0.113.10');
   assert.ok(first.token);
   assert.ok(first.expiresAt);
+  assert.equal(first.doneForYouAllowed, true);
   assert.equal(second.token.length > 20, true);
   const claims = await readClaims();
   assert.equal(claims.find((entry) => entry.codeHash === hashClaimCode(VALID_CODE)).usedAt, null);
+});
+
+test('a seeded owner account does not block the café claim flow', async () => {
+  writeFileSync(
+    path.join(dir, 'staff-accounts.json'),
+    JSON.stringify([{ role: 'owner', accountStatus: 'active', username: 'owner' }]),
+  );
+  assert.equal(await claimRoutesAvailable(), true);
+  assert.ok((await verifyClaimCode(VALID_CODE, '203.0.113.19')).token);
+});
+
+test('done-for-you account creation is rejected unless the provisioned claim allows it', async () => {
+  writeClaims(false);
+  const { token } = await verifyClaimCode(VALID_CODE, '203.0.113.15');
+  await assert.rejects(
+    claimCafe({
+      token,
+      name: 'Asha Rao',
+      phone: '9876543210',
+      email: 'asha@example.test',
+      password: '',
+      confirmPassword: '',
+      doneForYou: true,
+    }, '203.0.113.15'),
+    (error) => error.code === 'FORBIDDEN' && error.status === 403,
+  );
 });
 
 test('wrong, expired, and reused codes fail with the same plain-language error', async () => {
@@ -127,10 +155,12 @@ test('claim creates an owner account with phone, consumes the code, and closes t
   assert.equal(result.mustChangePassword, false);
   assert.equal(result.temporaryPassword, undefined);
   assert.equal(result.redirectTo, '/setup');
+  assert.equal(result.restaurantId, RESTAURANT_ID);
 
   const accounts = await readAccounts();
   assert.equal(accounts.length, 1);
   assert.equal(accounts[0].role, 'owner');
+  assert.equal(accounts[0].claimOwner, true);
   assert.equal(accounts[0].phone, '+919876543210');
   assert.equal(accounts[0].mustChangePassword, false);
   assert.equal(verifyPassword('Tulip-Monsoon-72!', accounts[0].passwordHash), true);

@@ -104,7 +104,7 @@ test('temporary-password sessions only reach the change form, its API and logout
   assert.equal(passwordChangeRedirect(PASSWORD_CHANGE_PAGE, temp), null);
   assert.equal(passwordChangeRedirect('/admin', { mustChangePassword: false }), null);
 
-  for (const allowed of [PASSWORD_CHANGE_API, LOGOUT_API]) {
+  for (const allowed of [PASSWORD_CHANGE_API, LOGOUT_API, '/api/auth/session']) {
     assert.doesNotThrow(() => assertApiAllowed(allowed, temp));
     assert.deepEqual(middlewareDecision(temp, allowed), { kind: 'next' });
   }

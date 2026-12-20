@@ -6,7 +6,7 @@ import { resolveDataAdapterConfiguration } from '../data/configuration';
 import { DomainError } from '../domain/rules';
 import {
   hashClaimCode,
-  hasClaimedOwner,
+  hasClaimedOwner as hasLocalClaimedOwner,
   readAccounts,
   readClaims,
   withClaimLock,
@@ -28,6 +28,7 @@ const attempts = new Map<string, { count: number; resetAt: number }>();
 export interface ClaimResult {
   ok: true;
   staffId: string;
+  restaurantId: string;
   redirectTo: string;
   email: string;
   name: string;
@@ -106,7 +107,61 @@ function validateName(value: unknown): string {
   return name;
 }
 
-function findUsableClaim(codeHash: string) {
+async function supabaseClient() {
+  const config = resolveDataAdapterConfiguration(process.env, DEFAULT_RESTAURANT_ID);
+  if (config.mode !== 'supabase') return null;
+  const { createClient } = await import('@supabase/supabase-js');
+  return createClient(config.url, config.serviceRoleKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+}
+
+async function hasClaimedOwner(): Promise<boolean> {
+  const client = await supabaseClient();
+  if (!client) return hasLocalClaimedOwner();
+  const config = resolveDataAdapterConfiguration(process.env, DEFAULT_RESTAURANT_ID);
+  if (config.mode !== 'supabase') return false;
+  const { data, error } = await client
+    .from('staff')
+    .select('auth_user_id')
+    .eq('restaurant_id', config.restaurantId)
+    .eq('role', 'owner')
+    .not('auth_user_id', 'is', null)
+    .limit(1)
+    .maybeSingle();
+  if (error) {
+    throw new DomainError('CLAIM_LOOKUP_FAILED', 'Could not verify café claim status.', 503);
+  }
+  return Boolean(data?.auth_user_id);
+}
+
+async function findUsableClaim(codeHash: string) {
+  const client = await supabaseClient();
+  if (client) {
+    const config = resolveDataAdapterConfiguration(process.env, DEFAULT_RESTAURANT_ID);
+    if (config.mode !== 'supabase') return null;
+    const now = new Date().toISOString();
+    const { data, error } = await client
+      .from('cafe_claims')
+      .select('code_hash, restaurant_id, expires_at, used_at, created_at, done_for_you')
+      .eq('code_hash', codeHash)
+      .eq('restaurant_id', config.restaurantId)
+      .is('used_at', null)
+      .gt('expires_at', now)
+      .maybeSingle();
+    if (error) {
+      throw new DomainError('CLAIM_LOOKUP_FAILED', 'Could not verify that claim code.', 503);
+    }
+    if (!data) return null;
+    return {
+      codeHash: data.code_hash,
+      restaurantId: data.restaurant_id,
+      expiresAt: data.expires_at,
+      usedAt: data.used_at,
+      createdAt: data.created_at,
+      doneForYou: data.done_for_you === true,
+    };
+  }
   return readClaims().then((claims) => {
     const claim = claims.find((entry) => entry.codeHash === codeHash);
     if (!claim || claim.usedAt || Date.parse(claim.expiresAt) <= Date.now()) return null;
@@ -115,7 +170,10 @@ function findUsableClaim(codeHash: string) {
 }
 
 /** Screen A: confirm a code without consuming it. Returns a short-lived token for screen B. */
-export async function verifyClaimCode(code: unknown, ip: string): Promise<{ token: string; expiresAt: string }> {
+export async function verifyClaimCode(
+  code: unknown,
+  ip: string,
+): Promise<{ token: string; expiresAt: string; doneForYouAllowed: boolean }> {
   if (!(await hasClaimedOwner())) {
     assertAttemptAllowed(ip);
     const claim = await findUsableClaim(hashClaimCode(typeof code === 'string' ? code : ''));
@@ -124,13 +182,17 @@ export async function verifyClaimCode(code: unknown, ip: string): Promise<{ toke
       throw new DomainError('INVALID_CLAIM', INVALID_CODE_MESSAGE, 400);
     }
     const expiresAt = Math.min(Date.parse(claim.expiresAt), Date.now() + TOKEN_TTL_MS);
-    return { token: signToken(claim.codeHash, expiresAt), expiresAt: new Date(expiresAt).toISOString() };
+    return {
+      token: signToken(claim.codeHash, expiresAt),
+      expiresAt: new Date(expiresAt).toISOString(),
+      doneForYouAllowed: claim.doneForYou === true,
+    };
   }
   throw new DomainError('CLAIM_CLOSED', 'This café has already been claimed.', 404);
 }
 
 export interface ClaimAccountInput {
-  token: string;
+  token: unknown;
   name: unknown;
   phone: unknown;
   email: unknown;
@@ -157,7 +219,10 @@ export async function claimCafe(input: ClaimAccountInput, ip: string): Promise<C
   const phone = normalizePhone(input.phone);
   const email = validateEmail(input.email);
   const doneForYou = input.doneForYou === true || input.doneForYou === 'true';
-  const temporaryPassword = doneForYou ? generateTemporaryPassword() : undefined;
+  if (doneForYou && !claim.doneForYou) {
+    throw new DomainError('FORBIDDEN', 'This claim code does not allow done-for-you setup.', 403);
+  }
+  const temporaryPassword = doneForYou ? generateTemporaryPassword({ email, name }) : undefined;
   const password = temporaryPassword ?? (typeof input.password === 'string' ? input.password : '');
   if (!doneForYou && input.confirmPassword !== password) {
     throw new DomainError('VALIDATION_ERROR', 'Passwords do not match.', 400);
@@ -212,6 +277,7 @@ export async function claimCafe(input: ClaimAccountInput, ip: string): Promise<C
     return {
       ok: true as const,
       staffId,
+      restaurantId: current.restaurantId,
       redirectTo: '/setup',
       email,
       name,
@@ -242,6 +308,7 @@ async function createLocalOwner(input: {
     restaurantId: input.restaurantId,
     phone: input.phone,
     mustChangePassword: input.mustChangePassword,
+    claimOwner: true,
     accountStatus: 'active',
     passwordHash: input.passwordHash,
     createdAt: new Date().toISOString(),
@@ -263,7 +330,7 @@ async function createSupabaseOwner(input: {
 }): Promise<string> {
   const { createClient } = await import('@supabase/supabase-js');
   const client = createClient(input.url, input.serviceRoleKey, {
-    auth: { autoRefreshToken: false, persistSession: false },
+  auth: { autoRefreshToken: false, persistSession: false },
   });
   const { data, error } = await client.auth.admin.createUser({
     email: input.email,
@@ -292,8 +359,10 @@ async function createSupabaseOwner(input: {
     .update({ used_at: now })
     .eq('code_hash', input.codeHash)
     .is('used_at', null)
-    .gt('expires_at', now);
-  if (consume.error) {
+    .gt('expires_at', now)
+    .select('id')
+    .maybeSingle();
+  if (consume.error || !consume.data) {
     throw new DomainError('CLAIM_CONSUME_FAILED', 'Could not finish the claim. Try again.', 500);
   }
   return data.user.id;

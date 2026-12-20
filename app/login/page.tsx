@@ -178,7 +178,7 @@ function LoginContent() {
                   autoComplete="username"
                   value={username}
                   onChange={(event) => setUsername(event.target.value)}
-                  placeholder="e.g. owner or you@cafe.com"
+                  placeholder={info?.authMode === 'supabase' ? 'you@restaurant.com' : 'e.g. owner'}
                   required
                 />
               </div>
@@ -220,15 +220,15 @@ function LoginContent() {
                 />
               </div>
               <div>
-                <Label htmlFor="signupUsername">Email / Username</Label>
+                <Label htmlFor="signupUsername">Work email</Label>
                 <Input
                   id="signupUsername"
                   name="username"
-                  type="text"
+                  type="email"
                   autoComplete="email"
                   value={signupUsername}
                   onChange={(event) => setSignupUsername(event.target.value)}
-                  placeholder="you@yourcafe.com"
+                  placeholder="you@restaurant.com"
                   required
                 />
               </div>
@@ -254,6 +254,8 @@ function LoginContent() {
                   value={signupPassword}
                   onChange={(event) => setSignupPassword(event.target.value)}
                   placeholder="Create a secure password"
+                  minLength={6}
+                  maxLength={128}
                   required
                 />
               </div>

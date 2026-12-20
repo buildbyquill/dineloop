@@ -3,11 +3,30 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer components {
+  .tf-label {
+    @apply block text-sm font-semibold text-ink;
+  }
+
+  .tf-input {
+    @apply mt-1.5 block min-h-11 w-full rounded-input border border-line bg-card px-3.5 py-2.5 text-sm text-ink shadow-sm transition-colors placeholder:text-muted focus-visible:border-forest focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest/25 disabled:cursor-not-allowed disabled:opacity-60;
+  }
+}
+
+html[data-theme='dark'] .logo-theme-light {
+  display: none;
+}
+
+html[data-theme='dark'] .logo-theme-dark {
+  display: inline-flex;
+}
+
 /* DineLoop warm identity (default). Brand presets below only swap tokens. */
 :root {
   --tf-primary: 105 65 38;        /* Warm brown - primary brand color */
   --tf-primary-dark: 75 45 24;    /* Darker brown for depth */
   --tf-primary-text: 85 55 25;    /* Primary text color */
+  --tf-primary-foreground: 252 248 240;
   --tf-accent: 235 212 182;       /* Cream accent - warm and soft */
   --tf-surface: 252 248 240;      /* Warm off-white - backgrounds */
   --tf-card: 255 255 255;         /* Clean white cards */
@@ -23,6 +42,7 @@ html[data-brand='restaurant'] {
   --tf-primary: 6 95 70;
   --tf-primary-dark: 6 78 59;
   --tf-primary-text: 6 95 70;
+  --tf-primary-foreground: 255 255 255;
   --tf-accent: 209 250 229;
   --tf-surface: 247 251 248;
   --tf-card: 255 255 255;
@@ -38,6 +58,7 @@ html[data-brand='cafe'] {
   --tf-primary: 124 45 18;
   --tf-primary-dark: 67 20 7;
   --tf-primary-text: 124 45 18;
+  --tf-primary-foreground: 255 255 255;
   --tf-accent: 245 230 211;
   --tf-surface: 251 247 241;
   --tf-card: 255 255 255;
@@ -53,6 +74,7 @@ html[data-brand='bakery'] {
   --tf-primary: 157 23 77;
   --tf-primary-dark: 131 24 67;
   --tf-primary-text: 157 23 77;
+  --tf-primary-foreground: 255 255 255;
   --tf-accent: 252 231 243;
   --tf-surface: 255 247 251;
   --tf-card: 255 255 255;
@@ -64,15 +86,16 @@ html[data-brand='bakery'] {
 }
 
 html[data-theme='dark'] {
-  --tf-primary: 65 45 25;         /* Warm dark brown */
-  --tf-primary-dark: 40 25 15;
-  --tf-primary-text: 150 120 80;  /* Warm off-white text */
+  --tf-primary: 196 138 90;
+  --tf-primary-dark: 168 112 68;
+  --tf-primary-text: 232 196 154;
+  --tf-primary-foreground: 22 20 18;
   --tf-accent: 100 75 50;         /* Warm amber accent */
   --tf-surface: 22 20 18;         /* Warm dark surface */
   --tf-card: 32 30 28;            /* Warm card background */
   --tf-line: 80 65 45;            /* Warm divider */
   --tf-ink: 245 240 230;          /* Warm off-white ink */
-  --tf-muted: 100 80 60;          /* Muted warm text */
+  --tf-muted: 196 169 154;
   --border: #3d362f;
   color-scheme: dark;
 }
@@ -82,6 +105,7 @@ html[data-brand='restaurant'][data-theme='dark'] {
   --tf-primary: 4 120 87;
   --tf-primary-dark: 6 95 70;
   --tf-primary-text: 110 231 183;
+  --tf-primary-foreground: 255 255 255;
   --tf-accent: 6 78 59;
   --tf-surface: 11 31 25;
   --tf-card: 17 38 31;
@@ -96,6 +120,7 @@ html[data-brand='cafe'][data-theme='dark'] {
   --tf-primary: 154 52 18;
   --tf-primary-dark: 124 45 18;
   --tf-primary-text: 253 186 116;
+  --tf-primary-foreground: 255 255 255;
   --tf-accent: 67 20 7;
   --tf-surface: 28 18 13;
   --tf-card: 38 24 18;
@@ -110,6 +135,7 @@ html[data-brand='bakery'][data-theme='dark'] {
   --tf-primary: 190 24 93;
   --tf-primary-dark: 157 23 77;
   --tf-primary-text: 249 168 212;
+  --tf-primary-foreground: 255 255 255;
   --tf-accent: 80 7 36;
   --tf-surface: 31 13 21;
   --tf-card: 42 18 28;

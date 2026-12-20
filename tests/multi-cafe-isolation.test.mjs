@@ -27,6 +27,7 @@ const CYCLES = 20;
 let postgrest;
 let postgrestUrl;
 let rows;
+let restaurantRows;
 let authSessions;
 let authUsers;
 let rateLimits;
@@ -74,6 +75,10 @@ async function startPostgrest() {
   rows = new Map([
     [TENANT_A, rowFor(snapshotA)],
     [TENANT_B, rowFor(snapshotB)],
+  ]);
+  restaurantRows = new Map([
+    [TENANT_A, { id: TENANT_A, name: snapshotA.restaurant.name, slug: snapshotA.restaurant.slug }],
+    [TENANT_B, { id: TENANT_B, name: snapshotB.restaurant.name, slug: snapshotB.restaurant.slug }],
   ]);
   authSessions = new Map();
   authUsers = new Map([
@@ -169,6 +174,24 @@ async function startPostgrest() {
           expires_at: session.expires_at,
           revoked_at: session.revoked_at ?? null,
         }]);
+      }
+
+      if (url.pathname === '/rest/v1/restaurants') {
+        const id = (url.searchParams.get('id') ?? '').replace(/^eq\./, '');
+        if (request.method === 'GET') {
+          const slug = (url.searchParams.get('slug') ?? '').replace(/^eq\./, '');
+          const excludedId = (url.searchParams.get('id') ?? '').split('.').at(-1);
+          const duplicate = [...restaurantRows.values()].find(
+            (restaurant) => restaurant.slug === slug && restaurant.id !== excludedId,
+          );
+          return send(200, duplicate ? [{ id: duplicate.id }] : []);
+        }
+        if (request.method === 'PATCH') {
+          const restaurant = restaurantRows.get(id);
+          if (!restaurant) return send(200, []);
+          Object.assign(restaurant, payload);
+          return send(200, [{ id: restaurant.id }]);
+        }
       }
 
       if (url.pathname !== '/rest/v1/app_states') return send(404, { message: 'not found' });

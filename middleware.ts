@@ -4,7 +4,7 @@ import {
   SESSION_COOKIE,
   decodeMiddlewareSessionToken,
 } from './lib/auth/session-token';
-import { PASSWORD_CHANGE_PAGE, middlewareDecision } from './lib/auth/password-enforcement';
+import { middlewareDecision } from './lib/auth/password-enforcement';
 
 export async function middleware(request: NextRequest) {
   const configuredSecret = process.env.SESSION_SECRET ?? '';
@@ -26,7 +26,7 @@ export async function middleware(request: NextRequest) {
     );
   }
   if (decision.kind === 'password-change') {
-    return NextResponse.redirect(new URL(PASSWORD_CHANGE_PAGE, request.url));
+    return NextResponse.redirect(new URL('/account/password', request.url));
   }
   if (decision.kind === 'next') return NextResponse.next();
 

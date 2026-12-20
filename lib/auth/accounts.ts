@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { DEMO_RESTAURANT_ID } from '@/lib/domain/seed';
 import { getConfiguredRestaurantId } from '@/lib/data/configuration';
+import { DomainError } from '@/lib/domain/rules';
 import type { StaffRole } from '@/lib/domain/types';
 import { hashPassword, verifyPassword } from './password';
 import { normalizeUsername } from './username';
@@ -24,6 +25,7 @@ export interface StaffAccount {
   id: string;
   username: string;
   name: string;
+  phone?: string;
   role: StaffRole;
   restaurantId: string;
   accountStatus: 'active' | 'disabled';
@@ -124,7 +126,7 @@ export async function createStaffAccount({
   const accounts = await serialize(readAll);
   const existing = accounts.find((a) => a.username === normalized);
   if (existing) {
-    throw new Error('Username or email is already registered.');
+    throw new DomainError('ACCOUNT_EXISTS', 'An account with that email already exists.', 409);
   }
 
   const now = new Date().toISOString();
@@ -132,6 +134,7 @@ export async function createStaffAccount({
     id: `staff_account_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     username: normalized,
     name: name.trim(),
+    phone: phone?.trim() || undefined,
     role: 'owner',
     restaurantId: getConfiguredRestaurantId(process.env, DEMO_RESTAURANT_ID),
     accountStatus: 'active',

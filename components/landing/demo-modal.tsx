@@ -51,7 +51,7 @@ export function DemoTriggerButton({ children, className, variant = 'primary' }: 
   const { openDemo } = useDemoModal();
   const base = 'inline-flex min-h-[52px] items-center justify-center rounded-full px-7 text-[16px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-primary-text)] focus-visible:ring-offset-2';
   const styles = variant === 'primary'
-    ? 'bg-[var(--tf-primary)] text-[#1C1714] hover:bg-[var(--tf-primary-dark)] shadow-[0_10px_24px_rgba(0,0,0,0.25)] landing-cta-shimmer'
+    ? 'bg-[rgb(var(--tf-primary))] text-[#1C1714] hover:bg-[rgb(var(--tf-primary-dark))] shadow-[0_10px_24px_rgba(0,0,0,0.25)] landing-cta-shimmer'
     : 'border border-[var(--tf-line)] bg-transparent text-[var(--tf-primary)] hover:bg-[var(--tf-accent)]/50 hover:text-[var(--tf-primary-text)]';
   return (
     <button type="button" onClick={openDemo} className={`${base} ${styles} ${className ?? ''}`}>

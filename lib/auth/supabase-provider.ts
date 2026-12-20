@@ -5,6 +5,7 @@ import { DomainError } from '@/lib/domain/rules';
 import type { StaffRole } from '@/lib/domain/types';
 import { resolveDataAdapterConfiguration } from '@/lib/data/configuration';
 import { consumeSharedLoginAttempt } from './shared-rate-limit';
+import { normalizeUsername } from './username';
 import type { SessionRecord } from './session-store';
 import { getSessionSecret, type SessionStore, type StaffPrincipal } from './session';
 
@@ -88,6 +89,89 @@ export async function findSupabaseStaffByAuthUserId(authUserId: string): Promise
     restaurantId: data.restaurant_id,
     accountStatus: 'active',
     mustChangePassword: data.must_change_password === true,
+  };
+}
+
+export async function createSupabaseStaffAccount(input: {
+  email: string;
+  name: string;
+  password: string;
+  phone?: string;
+}): Promise<StaffPrincipal> {
+  const context = getContext();
+  const email = normalizeUsername(input.email);
+
+  const { data: owners, error: ownersError } = await context.client
+    .from('staff')
+    .select('auth_user_id')
+    .eq('restaurant_id', context.restaurantId)
+    .eq('role', 'owner')
+    .not('auth_user_id', 'is', null)
+    .limit(1);
+  if (ownersError) {
+    console.error('[tableflow] could not verify whether Supabase owner registration is available', ownersError);
+    throw new DomainError(
+      'SIGNUP_UNAVAILABLE',
+      'Could not verify workspace access. Try again later or contact your administrator.',
+      503,
+    );
+  }
+  if (owners?.length) {
+    throw new DomainError(
+      'SIGNUP_CLOSED',
+      'This workspace already has an owner. Ask your administrator to create your staff account.',
+      403,
+    );
+  }
+
+  const { data, error } = await context.client.auth.admin.createUser({
+    email,
+    password: input.password,
+    email_confirm: true,
+    user_metadata: { name: input.name, phone: input.phone ?? '' },
+  });
+  if (error || !data.user) {
+    if (
+      error &&
+      (error.code === 'user_already_exists' ||
+        error.code === 'email_exists' ||
+        (error.status === 422 && /already/i.test(error.message)))
+    ) {
+      throw new DomainError('ACCOUNT_EXISTS', 'An account with that email already exists.', 409);
+    }
+    if (error) throw error;
+    throw new DomainError('ACCOUNT_CREATE_FAILED', 'Could not create the account. Try again.', 500);
+  }
+
+  const { error: staffError } = await context.client.from('staff').insert({
+    id: data.user.id,
+    auth_user_id: data.user.id,
+    name: input.name,
+    role: 'owner',
+    restaurant_id: context.restaurantId,
+    phone: input.phone || null,
+    account_status: 'active',
+  });
+  if (staffError) {
+    const { error: rollbackError } = await context.client.auth.admin.deleteUser(data.user.id);
+    if (rollbackError) {
+      console.error('[tableflow] failed to remove an unlinked signup identity', rollbackError);
+    }
+    console.error('[tableflow] failed to save the new Supabase staff account', staffError);
+    throw new DomainError(
+      'ACCOUNT_CREATE_FAILED',
+      'Could not finish saving your account. Try again or contact your administrator.',
+      500,
+    );
+  }
+
+  return {
+    id: data.user.id,
+    name: input.name,
+    role: 'owner',
+    restaurantId: context.restaurantId,
+    accountStatus: 'active',
+    mustChangePassword: false,
   };
 }
 

@@ -12,7 +12,9 @@ export async function POST(request: Request) {
     const result = await verifyClaimCode(body?.code, claimClientIp(request));
     return NextResponse.json({ ok: true, ...result }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
-    return errorResponse(error);
+    const response = errorResponse(error);
+    response.headers.set('Cache-Control', 'no-store');
+    return response;
   }
 }
 

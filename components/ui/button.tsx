@@ -8,9 +8,9 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        primary: 'bg-[var(--tf-primary)] text-[var(--tf-surface)] shadow-[var(--tf-primary)]/20 hover:bg-[var(--tf-primary-dark)]',
-        secondary: 'border border-[var(--tf-line)] bg-[var(--tf-card)] text-[var(--tf-ink)] hover:border-[var(--tf-primary)] hover:bg-[var(--tf-accent]/40)',
-        ghost: 'text-[var(--tf-primary)] hover:bg-[var(--tf-accent]/40)',
+        primary: 'bg-forest text-[rgb(var(--tf-primary-foreground))] shadow-card hover:bg-forestDark',
+        secondary: 'border border-line bg-card text-ink hover:border-forest hover:bg-sage/40',
+        ghost: 'text-forest hover:bg-sage/40',
         danger: 'bg-terracotta text-white hover:bg-[#a44e3d]',
         amber: 'bg-amber text-ink hover:bg-[#dfaa62]',
       },

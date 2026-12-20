@@ -24,6 +24,7 @@ import { createSeedSnapshot, DEMO_RESTAURANT_ID } from './seed';
 import { sanitizeRestaurantSettings } from './settings';
 import { isThemePresetId, themeForPreset } from '../theme/presets';
 import { menuCsvErrorSummary, parseMenuCsv, type ParsedGroup } from '../setup/csv';
+import { isValidGstin, isValidOpeningHours } from '../setup/venue';
 import { formatINR, makeId } from '../utils';
 import { createQrToken, matchesQrToken } from './qr-token';
 import type {
@@ -56,14 +57,20 @@ import type {
 
 export type Mutation =
   | { type: 'RESET' }
-  | { type: 'UPDATE_RESTAURANT_PROFILE'; role: Role; profile: RestaurantProfile }
+  | {
+      type: 'UPDATE_RESTAURANT_PROFILE';
+      role: Role;
+      profile: RestaurantProfile;
+      setupDraft?: boolean;
+      requireVenueFields?: boolean;
+    }
   | {
       type: 'UPDATE_BUSINESS_PROFILE';
       role: Role;
       businessType: BusinessType;
       fulfilmentModes: FulfilmentMode[];
     }
-  | { type: 'UPDATE_BRANDING'; role: Role; logoUrl: string; theme: BrandTheme; themePreset?: ThemePresetId }
+  | { type: 'UPDATE_BRANDING'; role: Role; logoUrl: string; theme: BrandTheme; themePreset?: ThemePresetId; setupDraft?: boolean }
   | {
       type: 'UPDATE_PAIRINGS';
       role: Role;
@@ -81,8 +88,8 @@ export type Mutation =
       event: 'impression' | 'accept';
       contextMenuItemIds?: string[];
     }
-  | { type: 'IMPORT_MENU'; role: Role; csv: string; mode: 'replace' | 'merge' }
-  | { type: 'SET_TABLE_COUNT'; role: Role; count: number }
+  | { type: 'IMPORT_MENU'; role: Role; csv: string; mode: 'replace' | 'merge'; setupDraft?: boolean }
+  | { type: 'SET_TABLE_COUNT'; role: Role; count: number; setupDraft?: boolean }
   | {
       type: 'PLACE_ORDER';
       role: Role;
@@ -272,7 +279,7 @@ function cleanProfile(input: RestaurantProfile): RestaurantProfile {
   }
   const name = (input.name ?? '').trim();
   const slug = (input.slug ?? '').trim().toLowerCase();
-  if (!name || name.length > 80) throw new DomainError('VALIDATION_ERROR', 'Café name must be 1–80 characters.');
+  if (name.length < 2 || name.length > 50) throw new DomainError('VALIDATION_ERROR', 'Café name must be 2–50 characters.');
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 60) {
     throw new DomainError('VALIDATION_ERROR', 'Café URL must use lowercase letters, numbers and hyphens.');
   }
@@ -282,14 +289,43 @@ function cleanProfile(input: RestaurantProfile): RestaurantProfile {
   }
   const phone = (input.phone ?? '').trim();
   const address = (input.address ?? '').trim();
-  const gstin = (input.gstin ?? '').trim();
-  if (phone.length > 24 || address.length > 300 || gstin.length > 24) {
+  const gstin = (input.gstin ?? '').trim().toUpperCase();
+  const city = (input.city ?? '').trim();
+  const pin = (input.pin ?? '').trim();
+  const description = (input.description ?? '').trim();
+  const instagram = (input.instagram ?? '').trim().replace(/^@/, '');
+  const fssai = (input.fssai ?? '').trim();
+  if (phone.length > 24 || address.length > 200 || gstin.length > 15 || city.length > 80 || pin.length > 10 || description.length > 140 || instagram.length > 30 || fssai.length > 20) {
     throw new DomainError('VALIDATION_ERROR', 'Contact details are too long.');
+  }
+  if (gstin && !isValidGstin(gstin)) {
+    throw new DomainError('VALIDATION_ERROR', 'Enter a valid GSTIN, including its checksum.');
+  }
+  if (pin && !/^\d{6}$/.test(pin)) {
+    throw new DomainError('VALIDATION_ERROR', 'Enter a valid six-digit PIN code.');
+  }
+  if (input.hours !== undefined && !isValidOpeningHours(input.hours)) {
+    throw new DomainError('VALIDATION_ERROR', 'Enter valid opening hours for all seven days.');
   }
   const source = (input.logoText ?? name).trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 6) || name.slice(0, 4).toUpperCase();
   const tagline = (input.tagline ?? '').trim();
-  if (tagline.length > 120) throw new DomainError('VALIDATION_ERROR', 'Tagline is too long.');
-  return { name, slug, tagline, logoText: source, address, phone, email, gstin };
+  if (tagline.length > 60) throw new DomainError('VALIDATION_ERROR', 'Tagline must be 60 characters or fewer.');
+  return {
+    name,
+    slug,
+    tagline,
+    logoText: source,
+    address,
+    phone,
+    email,
+    gstin,
+    ...(input.city === undefined ? {} : { city }),
+    ...(input.pin === undefined ? {} : { pin }),
+    ...(input.description === undefined ? {} : { description }),
+    ...(input.instagram === undefined ? {} : { instagram }),
+    ...(input.fssai === undefined ? {} : { fssai }),
+    ...(input.hours === undefined ? {} : { hours: input.hours }),
+  };
 }
 
 function cleanBusinessProfile(
@@ -362,7 +398,17 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
     case 'UPDATE_RESTAURANT_PROFILE': {
       requireAdmin(mutation.role);
       const profile = cleanProfile(mutation.profile);
-      snapshot.restaurant = { ...snapshot.restaurant, ...profile, setupCompleted: true };
+      if (
+        mutation.requireVenueFields === true &&
+        (!profile.address.trim() || !profile.city?.trim() || !/^\d{6}$/.test(profile.pin ?? '') || !profile.hours)
+      ) {
+        throw new DomainError('VALIDATION_ERROR', 'Enter the street address, city, PIN code and opening hours.');
+      }
+      snapshot.restaurant = {
+        ...snapshot.restaurant,
+        ...profile,
+        ...(mutation.setupDraft === true ? {} : { setupCompleted: true }),
+      };
       return nextVersion(snapshot);
     }
 
@@ -393,7 +439,7 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
       // The stored palette always follows the selected preset so QR codes and
       // the payment gateway receive the same brand colours as the interface.
       snapshot.restaurant.theme = themeForPreset(preset);
-      snapshot.restaurant.setupCompleted = true;
+      if (mutation.setupDraft !== true) snapshot.restaurant.setupCompleted = true;
       return nextVersion(snapshot);
     }
 
@@ -583,7 +629,7 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
       snapshot.categories = categories.sort((a, b) => a.sortOrder - b.sortOrder);
       snapshot.groups = groups.sort((a, b) => a.sortOrder - b.sortOrder);
       snapshot.menuItems = items.sort((a, b) => a.sortOrder - b.sortOrder);
-      snapshot.restaurant.setupCompleted = true;
+      if (mutation.setupDraft !== true) snapshot.restaurant.setupCompleted = true;
       return nextVersion(snapshot);
     }
 
@@ -627,7 +673,7 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
         }
       }
       snapshot.tables.sort((a, b) => a.tableNumber - b.tableNumber);
-      snapshot.restaurant.setupCompleted = true;
+      if (mutation.setupDraft !== true) snapshot.restaurant.setupCompleted = true;
       return nextVersion(snapshot);
     }
 

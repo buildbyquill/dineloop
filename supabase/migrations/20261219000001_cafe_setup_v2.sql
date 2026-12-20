@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS public.cafe_claims (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   code_hash text NOT NULL UNIQUE,
   restaurant_id text NOT NULL,
+  done_for_you boolean NOT NULL DEFAULT false,
   expires_at timestamptz NOT NULL,
   used_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()

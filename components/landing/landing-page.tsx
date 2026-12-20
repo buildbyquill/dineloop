@@ -265,7 +265,7 @@ function Hero() {
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--tf-primary)]" />
             Restaurant operations platform
           </p>
-          <h1 className="landing-rise landing-delay-1 mt-6 font-serif text-[clamp(2.4rem,7vw,4.5rem)] font-medium leading-[1.04] tracking-[-0.025em] text-[var(--tf-primary)]">
+          <h1 className="landing-rise landing-delay-1 mt-6 font-serif text-[clamp(2.4rem,5.5vw,4rem)] font-medium leading-[1.04] tracking-[-0.025em] text-[var(--tf-primary)]">
             Your Restaurant.
             <span className="block text-[var(--tf-ink)]">One Smarter System.</span>
           </h1>

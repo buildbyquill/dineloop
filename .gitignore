@@ -14,6 +14,7 @@ supabase/.temp/
 data/demo-store.json
 data/staff-accounts.json
 data/auth-sessions.json
+data/cafe-claims.json
 *.tsbuildinfo
 test-results/
 playwright-report/

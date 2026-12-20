@@ -10,9 +10,9 @@
  *
  * Flags:
  *   --dry-run      print the plan only; write no files and make no network calls
- *   --apply        provision the Supabase row, snapshot and staff users (remote)
+ *   --apply        provision the Supabase row, snapshot and claim hash (remote)
  *   --push-secret  pipe SESSION_SECRET to `wrangler secret put` (remote)
- *   --rotate-passwords  generate fresh staff passwords (otherwise existing ones are reused)
+ *   --done-for-you  let the owner request a generated temporary password
  *
  * Secrets are written only to .local/<slug>-credentials.txt (gitignored, mode 600)
  * and are never printed to stdout/stderr.
@@ -22,7 +22,6 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
   loadLocalEnv,
-  authAdmin,
   fail,
   parseArgs,
   randomPassword,
@@ -33,9 +32,9 @@ import {
 import {
   buildRestaurantRow,
   buildSnapshot,
-  buildStaffRecords,
   slugToRestaurantId,
 } from './lib/snapshot.mjs';
+import { generateClaimCode, hashClaimCode } from './lib/claim-code.mjs';
 import {
   CAFE_TYPES,
   cafeConfigPath,
@@ -53,7 +52,7 @@ const args = parseArgs();
 const dryRun = Boolean(args.dryRun);
 const applyRemote = Boolean(args.apply);
 const pushSecret = Boolean(args.pushSecret);
-const rotatePasswords = Boolean(args.rotatePasswords);
+const doneForYou = Boolean(args.doneForYou);
 const root = process.cwd();
 
 const required = (value, flag) => {
@@ -84,13 +83,6 @@ if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmailBase)) {
   throw new Error('--owner-email must be a valid email address.');
 }
 
-const [localPart, emailDomain] = ownerEmailBase.split('@');
-const emails = {
-  owner: `${localPart}+${slug}@${emailDomain}`,
-  manager: `${localPart}+${slug}-manager@${emailDomain}`,
-  kitchen: `${localPart}+${slug}-kitchen@${emailDomain}`,
-};
-
 function rootSupabaseUrl() {
   if (process.env.NEXT_PUBLIC_SUPABASE_URL) {
     return process.env.NEXT_PUBLIC_SUPABASE_URL.replace(/\/$/, '');
@@ -106,22 +98,13 @@ const supabaseUrl = rootSupabaseUrl();
 const configPath = cafeConfigPath(root, slug);
 const credentialFile = credentialsPath(root, slug);
 const existing = readCredentials(credentialFile);
+const claimCode = existing?.claimCode || generateClaimCode();
 const registry = readRegistry(root);
 const prior = registry.cafes.find((cafe) => cafe.slug === slug);
 
-const reused = existing && !rotatePasswords;
-const passwords = {
-  owner: reused && existing.accounts.owner?.password ? existing.accounts.owner.password : randomPassword(30),
-  manager: reused && existing.accounts.manager?.password ? existing.accounts.manager.password : randomPassword(30),
-  kitchen: reused && existing.accounts.kitchen?.password ? existing.accounts.kitchen.password : randomPassword(30),
-};
-const sessionSecret = reused && existing.sessionSecret ? existing.sessionSecret : randomPassword(48);
-
-const accounts = {
-  owner: { email: reused && existing.accounts.owner?.email ? existing.accounts.owner.email : emails.owner, password: passwords.owner },
-  manager: { email: reused && existing.accounts.manager?.email ? existing.accounts.manager.email : emails.manager, password: passwords.manager },
-  kitchen: { email: reused && existing.accounts.kitchen?.email ? existing.accounts.kitchen.email : emails.kitchen, password: passwords.kitchen },
-};
+const effectiveDoneForYou = existing?.claimCode ? existing.doneForYou : doneForYou;
+const sessionSecret = existing?.sessionSecret || randomPassword(48);
+const preservedAccounts = existing?.accounts ?? {};
 
 const fulfilmentModes = {
   restaurant: ['table'],
@@ -161,59 +144,20 @@ const summary = () => table(['item', 'value'], [
   ['restaurant id', restaurantId],
   ['tables', String(tableCount)],
   ['supabase url', supabaseUrl || '(from .env.local when --apply is used)'],
-  ['owner email', accounts.owner.email],
-  ['manager email', accounts.manager.email],
-  ['kitchen email', accounts.kitchen.email],
+  ['owner email hint', ownerEmailBase],
+  ['claim code', 'stored only in the private credentials file'],
+  ['done-for-you', String(effectiveDoneForYou)],
   ['credentials', path.relative(root, credentialFile)],
   ['worker config', path.relative(root, configPath)],
-  ['passwords', reused ? 'reused from existing credentials file' : 'generated (never printed)'],
-  ['session secret', reused ? 'reused from existing credentials file' : 'generated (never printed)'],
+  ['session secret', existing?.sessionSecret ? 'reused from existing credentials file' : 'generated (never printed)'],
 ]);
-
-async function listAuthUsers() {
-  const users = [];
-  for (let page = 1; page <= 20; page += 1) {
-    const result = await authAdmin(`users?page=${page}&per_page=200`);
-    if (!result.ok) fail(`list auth users (page ${page})`, result);
-    const batch = result.json?.users ?? [];
-    users.push(...batch);
-    if (batch.length < 200) break;
-  }
-  return users;
-}
-
-async function ensureAuthUser({ email, password, displayName, role }) {
-  const users = await listAuthUsers();
-  const found = users.find((entry) => String(entry.email ?? '').toLowerCase() === email);
-  if (found) {
-    if (rotatePasswords) {
-      const updated = await authAdmin(`users/${found.id}`, { method: 'PUT', body: { password } });
-      if (!updated.ok) fail(`rotate password for ${email}`, updated);
-      return { id: found.id, known: true, created: false };
-    }
-    return { id: found.id, known: false, created: false };
-  }
-  const created = await authAdmin('users', {
-    method: 'POST',
-    body: { email, password, email_confirm: true, user_metadata: { name: displayName, role } },
-  });
-  if (created.ok) return { id: created.json.id, known: true, created: true };
-  const message = `${created.json?.msg ?? ''} ${created.json?.message ?? ''}`;
-  if (created.status === 422 || /already/i.test(message)) {
-    const retry = await listAuthUsers();
-    const existingUser = retry.find((entry) => String(entry.email ?? '').toLowerCase() === email);
-    if (existingUser) return { id: existingUser.id, known: false, created: false };
-  }
-  fail(`create auth user ${email}`, created);
-  return null;
-}
 
 async function applyRemoteProvisioning() {
   requireEnv('NEXT_PUBLIC_SUPABASE_URL');
   requireEnv('SUPABASE_SERVICE_ROLE_KEY');
 
   const existingTenant = await rest(
-    `restaurants?select=id,slug&or=(id.eq.${encodeURIComponent(restaurantId)},slug.eq.${encodeURIComponent(slug)})`,
+    `restaurants?select=id,slug,setup_completed&or=(id.eq.${encodeURIComponent(restaurantId)},slug.eq.${encodeURIComponent(slug)})`,
   );
   if (!existingTenant.ok) fail('read restaurants', existingTenant);
   const tenantExists = (existingTenant.json ?? []).length > 0;
@@ -230,10 +174,11 @@ async function applyRemoteProvisioning() {
     menu: { categories: [], items: [], groups: [] },
     businessType: type,
     tagline: type === 'bakery' ? 'Baked fresh, picked up warm.' : type === 'restaurant' ? 'Good food, served simply.' : 'Freshly brewed, served with care.',
-    email: accounts.owner.email,
-    staff: buildStaffRecords(name),
+    email: ownerEmailBase,
+    staff: [],
   });
   snapshot.restaurant.fulfilmentModes = fulfilmentModes;
+  snapshot.restaurant.setupCompleted = existingTenant.json?.[0]?.setup_completed === true;
 
   const upsertRestaurant = await rest('restaurants?on_conflict=id', {
     method: 'POST',
@@ -253,39 +198,19 @@ async function applyRemoteProvisioning() {
     if (!inserted.ok) fail('insert app_states', inserted);
   }
 
-  const plan = [
-    { role: 'owner', email: accounts.owner.email, password: passwords.owner, displayName: `${name} Owner` },
-    { role: 'manager', email: accounts.manager.email, password: passwords.manager, displayName: `${name} Manager` },
-    { role: 'kitchen', email: accounts.kitchen.email, password: passwords.kitchen, displayName: `${name} Kitchen` },
-  ];
-  const remoteAccounts = [];
-  for (const account of plan) {
-    remoteAccounts.push({ ...account, ...(await ensureAuthUser(account)) });
-  }
-
-  const staffRows = snapshot.staff.map((member) => {
-    const account = remoteAccounts.find((entry) => entry.role === member.role);
-    return {
-      id: member.id,
-      restaurant_id: restaurantId,
-      name: member.name,
-      role: member.role,
-      account_status: 'active',
-      auth_user_id: account?.id ?? null,
-    };
-  });
-  const upsertStaff = await rest('staff?on_conflict=id', {
+  const claim = await rest(`cafe_claims?on_conflict=code_hash`, {
     method: 'POST',
-    body: staffRows,
-    prefer: 'resolution=merge-duplicates,return=representation',
+    body: [{
+      code_hash: hashClaimCode(claimCode, process.env.CLAIM_CODE_PEPPER ?? ''),
+      restaurant_id: restaurantId,
+      done_for_you: effectiveDoneForYou,
+      expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+    }],
+    prefer: 'resolution=ignore-duplicates,return=representation',
   });
-  if (!upsertStaff.ok) fail('upsert staff', upsertStaff);
+  if (!claim.ok) fail('create claim code', claim);
 
-  return {
-    tenantExists,
-    stateExists,
-    authCreated: remoteAccounts.filter((entry) => entry.created).length,
-  };
+  return { tenantExists, stateExists };
 }
 
 function pushWorkerSecret() {
@@ -325,12 +250,10 @@ async function main() {
     slug,
     restaurantId,
     sessionSecret,
+    claimCode,
+    doneForYou: effectiveDoneForYou,
     generatedAt: existing?.generatedAt,
-    accounts: {
-      owner: { email: accounts.owner.email, password: passwords.owner },
-      manager: { email: accounts.manager.email, password: passwords.manager },
-      kitchen: { email: accounts.kitchen.email, password: passwords.kitchen },
-    },
+    accounts: preservedAccounts,
   };
   writeCredentials(credentialFile, credentialsForFile);
 
@@ -352,7 +275,7 @@ async function main() {
 
   if (applyRemote) {
     const result = await applyRemoteProvisioning();
-    console.log(`\nSupabase provisioning: restaurant row ${result.tenantExists ? 'already existed' : 'created'}, snapshot ${result.stateExists ? 'preserved' : 'created'}, auth users created ${result.authCreated}.`);
+    console.log(`\nSupabase provisioning: restaurant row ${result.tenantExists ? 'already existed' : 'created'}, snapshot ${result.stateExists ? 'preserved' : 'created'}, claim code hash stored.`);
   } else {
     console.log('\nSupabase NOT touched. When ready, re-run with --apply, then --push-secret.');
   }

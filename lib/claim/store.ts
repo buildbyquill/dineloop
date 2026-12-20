@@ -9,6 +9,7 @@ export interface ClaimRecord {
   expiresAt: string;
   usedAt: string | null;
   createdAt: string;
+  doneForYou?: boolean;
 }
 
 export interface ClaimOwnerAccount {
@@ -19,6 +20,7 @@ export interface ClaimOwnerAccount {
   restaurantId: string;
   phone: string;
   mustChangePassword: boolean;
+  claimOwner: boolean;
   accountStatus: 'active';
   passwordHash: string;
   createdAt: string;
@@ -77,7 +79,9 @@ export function writeAccounts(accounts: ClaimOwnerAccount[]): Promise<void> {
 
 export async function hasClaimedOwner(): Promise<boolean> {
   const accounts = await readAccounts();
-  return accounts.some((account) => account.role === 'owner' && account.accountStatus === 'active');
+  return accounts.some(
+    (account) => account.role === 'owner' && account.accountStatus === 'active' && account.claimOwner === true,
+  );
 }
 
 let queue: Promise<unknown> = Promise.resolve();

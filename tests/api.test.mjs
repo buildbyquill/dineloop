@@ -899,6 +899,37 @@ test('café setup rejects customer edits and saves manager profile details', asy
     type: 'UPDATE_RESTAURANT_PROFILE', role: 'manager', profile: { ...profile, slug: 'Not A Slug' },
   });
   assert.equal(badSlug.status, 400);
+
+  const incompleteVenue = await mutate({
+    type: 'UPDATE_RESTAURANT_PROFILE',
+    role: 'manager',
+    setupDraft: true,
+    requireVenueFields: true,
+    profile,
+  });
+  assert.equal(incompleteVenue.status, 400);
+
+  const invalidGstin = await mutate({
+    type: 'UPDATE_RESTAURANT_PROFILE',
+    role: 'manager',
+    setupDraft: true,
+    profile: { ...profile, gstin: '27AAPFU0939F1ZA' },
+  });
+  assert.equal(invalidGstin.status, 400);
+});
+
+test('café slug availability requires staff access and validates the slug', async () => {
+  const unauthenticated = await api('GET', '/api/setup/slug?slug=available-cafe');
+  assert.equal(unauthenticated.status, 401);
+
+  const cookie = await login('owner');
+  const current = await state('owner');
+  const available = await api('GET', `/api/setup/slug?slug=${encodeURIComponent(current.restaurant.slug)}`, undefined, cookie);
+  assert.equal(available.status, 200);
+  assert.equal(available.data.available, true);
+
+  const invalid = await api('GET', '/api/setup/slug?slug=Not%20a%20slug', undefined, cookie);
+  assert.equal(invalid.status, 400);
 });
 
 test('branding mutation stores a logo and applies a validated brand preset', async () => {
@@ -1663,6 +1694,35 @@ test('staff sign-in verifies hashed credentials and returns a session cookie', a
   const manager = stored.find((account) => account.username === 'manager');
   assert.match(manager.passwordHash, /^scrypt\$[0-9a-f]+\$[0-9a-f]+$/);
   assert.ok(!JSON.stringify(stored).includes(STAFF_LOGIN.manager.password));
+});
+
+test('staff sign-up returns a clear conflict for an already registered username', async () => {
+  const response = await api('POST', '/api/auth/signup', {
+    username: 'owner',
+    name: 'Another Owner',
+    password: 'a-valid-test-password',
+  });
+  assert.equal(response.status, 409);
+  assert.equal(response.data.error.code, 'ACCOUNT_EXISTS');
+  assert.match(response.data.error.message, /already exists/i);
+});
+
+test('staff sign-up creates an owner account that can sign in', async () => {
+  const username = `owner-${Date.now()}@example.test`;
+  const password = 'correct-horse-battery';
+  const created = await api('POST', '/api/auth/signup', {
+    username,
+    name: 'New Venue Owner',
+    password,
+    phone: '+91 98765 43210',
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.data));
+  assert.equal(created.data.redirectTo, '/setup');
+  assert.match(created.headers.get('set-cookie') ?? '', /tf_session=/);
+
+  const signedIn = await api('POST', '/api/auth/login', { username, password });
+  assert.equal(signedIn.status, 200, JSON.stringify(signedIn.data));
+  assert.equal(signedIn.data.session.role, 'owner');
 });
 
 test('logout revokes the server-side session so the old cookie stops working', async () => {
@@ -2946,8 +3006,8 @@ test('post-sign-in redirects and public landing/demo route behavior', async () =
   const landingBefore = await fetch(`${BASE}/`);
   assert.equal(landingBefore.status, 200);
   const landingBeforeHtml = await landingBefore.text();
-  assert.match(landingBeforeHtml, /Scan\. Order\. Come back\./);
-  assert.match(landingBeforeHtml, /Guests order from their phone/);
+  assert.match(landingBeforeHtml, /Your Restaurant\./);
+  assert.match(landingBeforeHtml, /DineLoop brings your restaurant operations together/);
   assert.doesNotMatch(landingBeforeHtml, /Reset demo data|Sandbox payments only|Supabase connected|Current role:/);
 
   const demoRoute = await fetch(`${BASE}/demo`);
@@ -2998,11 +3058,24 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
   }
 
   const rows = new Map();
+  const restaurantRows = new Map();
   rows.set('rest_olive_kitchen', {
     restaurant_id: 'rest_olive_kitchen',
     data: snapshotA,
     version: snapshotA.version,
     updated_at: snapshotA.generatedAt,
+  });
+  restaurantRows.set('rest_olive_kitchen', {
+    id: 'rest_olive_kitchen',
+    slug: snapshotA.restaurant.slug,
+    name: snapshotA.restaurant.name,
+    tagline: snapshotA.restaurant.tagline,
+    logo_text: snapshotA.restaurant.logoText,
+    address: snapshotA.restaurant.address,
+    phone: snapshotA.restaurant.phone,
+    email: snapshotA.restaurant.email,
+    gstin: snapshotA.restaurant.gstin,
+    setup_completed: snapshotA.restaurant.setupCompleted,
   });
   const staffRows = [];
   const authSessions = new Map();
@@ -3107,6 +3180,26 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
         }
       }
 
+      if (url.pathname === '/rest/v1/restaurants') {
+        if (request.method === 'GET') {
+          const slug = (url.searchParams.get('slug') ?? '').replace(/^eq\./, '');
+          const excludeId = (url.searchParams.get('id') ?? '').replace(/^neq\./, '');
+          const selected = (url.searchParams.get('select') ?? '').split(',').map((field) => field.trim());
+          const matches = [...restaurantRows.values()]
+            .filter((restaurant) => !slug || restaurant.slug === slug)
+            .filter((restaurant) => !excludeId || restaurant.id !== excludeId)
+            .slice(0, 1);
+          return send(200, matches.map((restaurant) => Object.fromEntries(selected.map((field) => [field, restaurant[field]]))));
+        }
+        if (request.method === 'PATCH') {
+          const id = (url.searchParams.get('id') ?? '').replace(/^eq\./, '');
+          const restaurant = restaurantRows.get(id);
+          if (!restaurant) return send(200, []);
+          Object.assign(restaurant, requestBody);
+          return send(200, [{ id: restaurant.id }]);
+        }
+      }
+
       if (url.pathname !== '/rest/v1/app_states') return send(404, { message: 'not found' });
       const row = rows.get(restaurantId);
       if (request.method === 'GET') {
@@ -3150,6 +3243,18 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
   tenantBSnapshot.restaurant.id = tenantBId;
   tenantBSnapshot.adapter = 'supabase';
   for (const table of tenantBSnapshot.tables) table.qrToken = randomBytes(32).toString('base64url');
+  restaurantRows.set(tenantBId, {
+    id: tenantBId,
+    slug: tenantBSnapshot.restaurant.slug,
+    name: tenantBSnapshot.restaurant.name,
+    tagline: tenantBSnapshot.restaurant.tagline,
+    logo_text: tenantBSnapshot.restaurant.logoText,
+    address: tenantBSnapshot.restaurant.address,
+    phone: tenantBSnapshot.restaurant.phone,
+    email: tenantBSnapshot.restaurant.email,
+    gstin: tenantBSnapshot.restaurant.gstin,
+    setup_completed: tenantBSnapshot.restaurant.setupCompleted,
+  });
   const managerBId = '00000000-0000-4000-8000-000000000002';
   const kitchenBId = '00000000-0000-4000-8000-000000000003';
   const ownerAId = '00000000-0000-4000-8000-000000000001';
@@ -3243,6 +3348,22 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
   const ownerResetBlocked = await api('POST', '/api/mutations', { type: 'RESET' }, ownerACookie);
   assert.equal(ownerResetBlocked.status, 403, 'owner RESET must be rejected under DATA_ADAPTER=supabase');
   assert.equal(ownerResetBlocked.data?.error?.code, 'FORBIDDEN_DEMO_ACTION');
+  const profileUpdate = await api('POST', '/api/mutations', {
+    type: 'UPDATE_RESTAURANT_PROFILE',
+    setupDraft: true,
+    profile: {
+      name: 'Tenant A Café',
+      slug: 'tenant-a-cafe',
+      tagline: '',
+      logoText: 'TA',
+      address: '1 Market Road',
+      phone: '',
+      email: '',
+      gstin: '',
+    },
+  }, ownerACookie);
+  assert.equal(profileUpdate.status, 200, JSON.stringify(profileUpdate.data));
+  assert.equal(restaurantRows.get('rest_olive_kitchen').slug, 'tenant-a-cafe');
 
   const stopped = new Promise((resolve) => server.once('exit', resolve));
   server.kill();

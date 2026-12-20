@@ -44,7 +44,7 @@ test('new-cafe --dry-run writes nothing and never prints secrets', () => {
   assert.doesNotMatch(result.stdout, /session_secret\s+\S+/i);
 });
 
-test('new-cafe local-first run is idempotent and keeps secrets out of output', () => {
+test('new-cafe creates a private claim code and reuses it on repeat runs', () => {
   const root = freshRoot();
   const configFile = path.join(root, 'cafes', 'test-cafe.jsonc');
   const credFile = path.join(root, '.local', 'test-cafe-credentials.txt');
@@ -62,13 +62,12 @@ test('new-cafe local-first run is idempotent and keeps secrets out of output', (
   assert.equal(config.vars.TF_DEMO_AUTH, 'off');
 
   const firstCreds = readCredentials(credFile);
-  assert.ok(firstCreds.accounts.owner.password.length >= 30);
+  assert.match(firstCreds.claimCode, /^CAFE-[A-HJ-NP-Z2-9]{5}(?:-[A-HJ-NP-Z2-9]{5}){3}$/);
   assert.ok(firstCreds.sessionSecret.length >= 40);
-  for (const role of ['owner', 'manager', 'kitchen']) {
-    assert.match(firstCreds.accounts[role].email, /\+test-cafe/);
-    assert.ok(!first.stdout.includes(firstCreds.accounts[role].password));
-  }
+  assert.equal(firstCreds.doneForYou, false);
+  assert.ok(!first.stdout.includes(firstCreds.claimCode));
   assert.ok(!first.stdout.includes(firstCreds.sessionSecret));
+  assert.match(fs.readFileSync(credFile, 'utf8'), new RegExp(`claim_code\\s+${firstCreds.claimCode}`));
 
   const firstConfigText = fs.readFileSync(configFile, 'utf8');
   const firstCredText = fs.readFileSync(credFile, 'utf8');
@@ -79,17 +78,18 @@ test('new-cafe local-first run is idempotent and keeps secrets out of output', (
 
   const registry = readRegistry(root);
   assert.equal(registry.cafes.filter((cafe) => cafe.slug === 'test-cafe').length, 1);
+  assert.equal(JSON.stringify(registry).includes(firstCreds.claimCode), false);
   assert.equal(JSON.stringify(registry).includes(firstCreds.sessionSecret), false);
+  assert.equal(firstCreds.accounts.owner, undefined);
+});
 
-  const rotated = run(root, ['--rotate-passwords']);
-  assert.equal(rotated.status, 0, rotated.stderr);
-  const rotatedCreds = readCredentials(credFile);
-  assert.notEqual(rotatedCreds.accounts.owner.password, firstCreds.accounts.owner.password);
-  assert.notEqual(rotatedCreds.sessionSecret, firstCreds.sessionSecret);
-  for (const role of ['owner', 'manager', 'kitchen']) {
-    assert.ok(!rotated.stdout.includes(rotatedCreds.accounts[role].password));
-  }
-  assert.ok(!rotated.stdout.includes(rotatedCreds.sessionSecret));
+test('new-cafe supports the done-for-you claim mode without printing the code', () => {
+  const root = freshRoot();
+  const result = run(root, ['--done-for-you']);
+  assert.equal(result.status, 0, result.stderr);
+  const credentials = readCredentials(path.join(root, '.local', 'test-cafe-credentials.txt'));
+  assert.equal(credentials.doneForYou, true);
+  assert.ok(!result.stdout.includes(credentials.claimCode));
 });
 
 test('new-cafe validates business type and does not invent a remote action', () => {

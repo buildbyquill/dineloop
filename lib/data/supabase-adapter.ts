@@ -113,6 +113,19 @@ export class SupabaseAdapter implements DataAdapter {
         403,
       );
     }
+    if (mutation.type === 'UPDATE_RESTAURANT_PROFILE') {
+      const { data: duplicate, error: slugError } = await this.client
+        .from('restaurants')
+        .select('id')
+        .eq('slug', mutation.profile.slug.trim().toLowerCase())
+        .neq('id', this.restaurantId)
+        .limit(1)
+        .maybeSingle();
+      if (slugError) throw slugError;
+      if (duplicate) {
+        throw new DomainError('SLUG_TAKEN', 'That web address is already in use.', 409);
+      }
+    }
     // A busy service can have many tables submitting at once; every conflicting
     // writer still only needs one successful round, so allow enough retries for
     // a full 20-table burst to serialize instead of surfacing a 409.
@@ -137,7 +150,32 @@ export class SupabaseAdapter implements DataAdapter {
       return data ? withAdapter : null;
     }, 24);
 
-    if (result) return result;
+    if (result) {
+      if (mutation.type === 'UPDATE_RESTAURANT_PROFILE') {
+        const restaurant = result.restaurant;
+        const { data, error } = await this.client
+          .from('restaurants')
+          .update({
+            name: restaurant.name,
+            slug: restaurant.slug,
+            tagline: restaurant.tagline,
+            logo_text: restaurant.logoText,
+            address: restaurant.address,
+            phone: restaurant.phone,
+            email: restaurant.email,
+            gstin: restaurant.gstin,
+            setup_completed: restaurant.setupCompleted,
+          })
+          .eq('id', this.restaurantId)
+          .select('id')
+          .maybeSingle();
+        if (error) throw error;
+        if (!data) {
+          throw new DomainError('TENANT_NOT_INITIALIZED', 'The café record could not be updated.', 503);
+        }
+      }
+      return result;
+    }
     throw new DomainError('CONFLICT', 'Another update happened at the same time. Please try again.', 409);
   }
 }

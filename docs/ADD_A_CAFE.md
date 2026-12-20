@@ -1,6 +1,6 @@
 # Add a café (local-first runbook)
 
-This is the repeatable operation for adding a paying café. **Nothing here deploys or writes to Supabase unless you explicitly pass `--apply` or `--push-secret`.** Both of those are remote actions you must run yourself.
+This is the repeatable operation for preparing a café. **Nothing here deploys or writes to Supabase unless you explicitly pass `--apply` or `--push-secret`.** The owner creates their account by claiming the one-time code; provisioning does not create owner or staff passwords.
 
 ## 1. Prepare files locally (no network)
 
@@ -21,10 +21,10 @@ This writes:
 | File | Contents |
 |---|---|
 | `cafes/quill-dining.jsonc` | Worker named `dineloop-quill-dining`, `SUPABASE_RESTAURANT_ID=rest_quill_dining`, `PUBLIC_APP_URL=https://quill.example.com`, custom-domain route `quill.example.com/*` |
-| `.local/quill-dining-credentials.txt` | owner/manager/kitchen emails + generated passwords and the café's `SESSION_SECRET`. Gitignored, mode 600, **never printed** |
+| `.local/quill-dining-credentials.txt` | One-time claim code and the café's `SESSION_SECRET`. Gitignored, mode 600, **never printed** |
 | `cafes/registry.json` | slug, name, domain, restaurant id, worker, secret-pushed flag, last health. No secrets |
 
-Re-running the command is safe: it reuses the existing passwords and secret and does not duplicate the registry entry. Use `--rotate-passwords` to generate new ones.
+Re-running the command is safe: it reuses the existing claim code and secret and does not duplicate the registry entry. Use `--done-for-you` on the first run to enable the one-time generated-password option on the claim screen. The claim code is shown only in the gitignored credentials file.
 
 Preview without writing anything:
 
@@ -44,7 +44,7 @@ node scripts/new-cafe.mjs --slug quill-dining --name "Quill Dining" --type resta
   --domain quill.example.com --tables 15 --owner-email owner@example.com --apply
 ```
 
-Creates (idempotently): the `restaurants` row, a neutral `app_states` snapshot with tokened tables and no demo data, the three staff rows linked to Supabase Auth users, and the café fulfilment modes. Existing snapshots are never overwritten.
+Creates (idempotently): the `restaurants` row, a neutral `app_states` snapshot with tokened tables and no demo data, and a seven-day claim row containing only the claim-code hash. Existing snapshots are never overwritten. The café owner creates the owner account from `/claim`; staff accounts are added later from setup.
 
 ## 3. Deploy and push the secret (remote — you run it)
 
@@ -104,6 +104,6 @@ Run with `npm test`. Report the real count after each change.
 ## Safety notes
 
 - Never commit `.local/`, service-role keys or passwords. `.gitignore` already excludes them.
-- Hand credentials to the owner over a separate secure channel and require a password change at first login.
+- Give the claim code to the owner over a separate secure channel. It expires after seven days and can be used once.
 - `--push-secret` is the only script step that invokes Cloudflare. It never prints the secret.
 - If a remote step fails, fix the cause and re-run the same command; all operations are idempotent.

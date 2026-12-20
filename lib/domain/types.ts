@@ -121,6 +121,29 @@ export interface RestaurantProfile {
   phone: string;
   email: string;
   gstin: string;
+  city?: string;
+  pin?: string;
+  description?: string;
+  instagram?: string;
+  fssai?: string;
+  hours?: OpeningHours;
+}
+
+export interface OpeningHoursDay {
+  open: string;
+  close: string;
+  closed: boolean;
+}
+
+export interface OpeningHours {
+  monday: OpeningHoursDay;
+  tuesday: OpeningHoursDay;
+  wednesday: OpeningHoursDay;
+  thursday: OpeningHoursDay;
+  friday: OpeningHoursDay;
+  saturday: OpeningHoursDay;
+  sunday: OpeningHoursDay;
+  acceptOrdersOnlyDuringOpeningHours: boolean;
 }
 
 export interface Restaurant extends RestaurantProfile {

@@ -1,120 +1,69 @@
-/**
- * Shared password policy for owners and staff.
- *
- * A password is never stored here. This module only validates and generates;
- * hashing stays in the account/adapter layer.
- */
-
-const COMMON_PASSWORD_BASES = [
+// Common weak passwords to block
+const COMMON_PASSWORDS = new Set([
   'password',
-  'passw0rd',
+  'password123',
+  'password12345',
   'dineloop',
-  '123456789',
+  'dineloop1234',
   '1234567890',
   'qwertyuiop',
-  'qwerty123',
   'admin123',
   'welcome123',
   'letmein123',
-  'iloveyou',
-  'abcdefgh',
-] as const;
-
-const TEMP_PASSWORD_LENGTH = 14;
-const TEMP_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*';
+]);
 
 export interface PasswordValidationResult {
   valid: boolean;
   error?: string;
 }
 
-export interface PasswordStrength {
-  score: 0 | 1 | 2 | 3 | 4;
-  label: 'Very weak' | 'Weak' | 'Fair' | 'Good' | 'Strong';
-}
-
-function normalizedParts(value: string | undefined): string[] {
-  if (!value) return [];
-  return value
-    .toLowerCase()
-    .split(/[^a-z0-9@._+-]+/)
-    .filter((part) => part.length >= 3);
-}
-
 export function validatePasswordStrength(
   password: unknown,
-  context?: { email?: string; name?: string },
+  context?: { email?: string; name?: string }
 ): PasswordValidationResult {
-  if (typeof password !== 'string' || password.length === 0) {
-    return { valid: false, error: 'Enter a password.' };
+  if (typeof password !== 'string') {
+    return { valid: false, error: 'Password must be a string.' };
   }
+
   if (password.length < 10) {
-    return { valid: false, error: 'Use at least 10 characters.' };
-  }
-  if (password.length > 128) {
-    return { valid: false, error: 'Use 128 characters or fewer.' };
+    return { valid: false, error: 'Password must be at least 10 characters long.' };
   }
 
   const lower = password.toLowerCase();
-  if (lower.includes('dineloop')) {
-    return { valid: false, error: 'Do not use “dineloop” in your password.' };
-  }
-  if (COMMON_PASSWORD_BASES.some((base) => lower.includes(base))) {
-    return { valid: false, error: 'That password is too common. Try something else.' };
+
+  if (COMMON_PASSWORDS.has(lower) || lower.includes('dineloop')) {
+    return { valid: false, error: 'This password is too common or contains prohibited words.' };
   }
 
-  const forbidden = [
-    ...normalizedParts(context?.email),
-    ...normalizedParts(context?.name),
-  ];
-  if (forbidden.some((part) => lower.includes(part))) {
-    return { valid: false, error: 'Do not use your email or name in your password.' };
+  if (context?.email) {
+    const emailPrefix = context.email.split('@')[0].toLowerCase();
+    if (emailPrefix.length > 2 && lower.includes(emailPrefix)) {
+      return { valid: false, error: 'Password must not contain parts of your email address.' };
+    }
+  }
+
+  if (context?.name) {
+    const nameParts = context.name.toLowerCase().split(/\s+/);
+    for (const part of nameParts) {
+      if (part.length > 2 && lower.includes(part)) {
+        return { valid: false, error: 'Password must not contain parts of your name.' };
+      }
+    }
   }
 
   return { valid: true };
 }
 
-/** Cheap visual meter for the claim and team forms. Never used as the only check. */
-export function getPasswordStrength(password: string): PasswordStrength {
-  if (typeof password !== 'string' || password.length === 0) {
-    return { score: 0, label: 'Very weak' };
-  }
-  let points = 0;
-  if (password.length >= 10) points += 1;
-  if (password.length >= 14) points += 1;
-  if (/[a-z]/.test(password) && /[A-Z]/.test(password)) points += 1;
-  if (/\d/.test(password) && /[^A-Za-z0-9]/.test(password)) points += 1;
-  const score = Math.min(4, points) as PasswordStrength['score'];
-  const labels: PasswordStrength['label'][] = ['Very weak', 'Weak', 'Fair', 'Good', 'Strong'];
-  return { score, label: labels[score] };
-}
-
-/**
- * Generates a unique temporary password for owner/staff provisioning.
- * Uses the browser/node global crypto source so this module can also be used
- * by a client component without pulling in a Node-only dependency.
- */
-export function generateTemporaryPassword(length = TEMP_PASSWORD_LENGTH): string {
-  const size = Number.isInteger(length) ? Math.max(14, Math.min(64, length)) : TEMP_PASSWORD_LENGTH;
-  const cryptoSource = globalThis.crypto;
-  if (!cryptoSource?.getRandomValues) {
-    throw new Error('Secure random values are unavailable.');
-  }
-
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const bytes = new Uint32Array(size);
-    cryptoSource.getRandomValues(bytes);
-    let password = '';
-    for (let index = 0; index < size; index += 1) {
-      password += TEMP_ALPHABET[bytes[index] % TEMP_ALPHABET.length];
+export function generateTemporaryPassword(context?: { email?: string; name?: string }): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*';
+  const maxByte = Math.floor(256 / chars.length) * chars.length;
+  while (true) {
+    let pass = '';
+    while (pass.length < 14) {
+      const byte = new Uint8Array(1);
+      globalThis.crypto.getRandomValues(byte);
+      if (byte[0] < maxByte) pass += chars[byte[0] % chars.length];
     }
-    const hasLower = /[a-z]/.test(password);
-    const hasUpper = /[A-Z]/.test(password);
-    const hasDigit = /\d/.test(password);
-    const hasSymbol = /[^A-Za-z0-9]/.test(password);
-    if (hasLower && hasUpper && hasDigit && hasSymbol && validatePasswordStrength(password).valid) {
-      return password;
-    }
+    if (validatePasswordStrength(pass, context).valid) return pass;
   }
-  throw new Error('Could not generate a temporary password.');
 }

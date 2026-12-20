@@ -21,6 +21,7 @@ export async function GET(request: Request) {
               role: session.role,
               restaurantId: session.restaurantId,
               expiresAt: session.expiresAt,
+              mustChangePassword: session.mustChangePassword,
             }
           : null,
         demoMode,
