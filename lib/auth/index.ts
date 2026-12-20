@@ -5,6 +5,7 @@ import { isDemoAuthenticationAllowed } from './demo-mode';
 import { createSupabaseSessionStore, findSupabaseStaffByAuthUserId } from './supabase-provider';
 import { issueSession, resolveSession, revokeSessionToken, type StaffPrincipal, type StaffSession } from './session';
 import type { SessionStore } from './session';
+import { assertApiAllowed } from './password-enforcement';
 
 export type { StaffSession } from './session';
 
@@ -16,7 +17,14 @@ export async function getStaffSession(request: Request): Promise<StaffSession | 
     // The local account store is file-backed and Node-only. Dynamic import
     // keeps it out of the production Cloudflare Worker execution path.
     const { findAccountById } = await import('./accounts');
-    session = await resolveSession(request, findAccountById);
+    session = await resolveSession(request, async (staffId) => {
+      const account = await findAccountById(staffId);
+      if (!account) return null;
+      return {
+        ...account,
+        mustChangePassword: (account as { mustChangePassword?: boolean }).mustChangePassword === true,
+      };
+    });
   } else {
     session = await resolveSession(request, findSupabaseStaffByAuthUserId, createSupabaseSessionStore());
   }
@@ -46,6 +54,9 @@ export async function requireStaff(request: Request, allow?: StaffRole[]): Promi
   if (!session) {
     throw new DomainError('UNAUTHENTICATED', 'Staff sign-in is required for this resource.', 401);
   }
+  // Fresh account state can re-arm the gate (e.g. after a team password reset),
+  // even when the edge token predates that change.
+  assertApiAllowed(new URL(request.url).pathname, session);
   if (allow && !allow.includes(session.role)) {
     throw new DomainError('FORBIDDEN', 'Your staff role cannot access this resource.', 403);
   }

@@ -6,6 +6,7 @@ interface MiddlewareSessionPayload {
   sid: string;
   staffId: string;
   exp: number;
+  mustChangePassword?: boolean;
 }
 
 function decodeBase64Url(value: string): Uint8Array<ArrayBuffer> {
@@ -18,9 +19,13 @@ function decodeBase64Url(value: string): Uint8Array<ArrayBuffer> {
   return decoded;
 }
 
-export async function verifyMiddlewareSessionToken(token: string, secret: string): Promise<boolean> {
+/** Verifies the session token at the edge and exposes the password-change flag. */
+export async function decodeMiddlewareSessionToken(
+  token: string,
+  secret: string,
+): Promise<MiddlewareSessionPayload | null> {
   const parts = token.split('.');
-  if (parts.length !== 2 || !parts[0] || !parts[1] || secret.length < 16) return false;
+  if (parts.length !== 2 || !parts[0] || !parts[1] || secret.length < 16) return null;
 
   try {
     const payload = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[0]))) as MiddlewareSessionPayload;
@@ -31,7 +36,7 @@ export async function verifyMiddlewareSessionToken(token: string, secret: string
       typeof payload.exp !== 'number' ||
       payload.exp <= Math.floor(Date.now() / 1000)
     ) {
-      return false;
+      return null;
     }
 
     const key = await crypto.subtle.importKey(
@@ -41,8 +46,18 @@ export async function verifyMiddlewareSessionToken(token: string, secret: string
       false,
       ['verify'],
     );
-    return crypto.subtle.verify('HMAC', key, decodeBase64Url(parts[1]), new TextEncoder().encode(parts[0]));
+    const valid = await crypto.subtle.verify(
+      'HMAC',
+      key,
+      decodeBase64Url(parts[1]),
+      new TextEncoder().encode(parts[0]),
+    );
+    return valid ? payload : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export async function verifyMiddlewareSessionToken(token: string, secret: string): Promise<boolean> {
+  return (await decodeMiddlewareSessionToken(token, secret)) !== null;
 }

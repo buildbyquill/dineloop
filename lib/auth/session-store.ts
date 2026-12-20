@@ -16,7 +16,10 @@ export interface SessionRecord {
   revokedAt: string | null;
 }
 
-const SESSIONS_PATH = path.join(process.cwd(), 'data', 'auth-sessions.json');
+const SESSIONS_PATH = path.join(
+  process.env.TF_SESSION_STORE_DIR?.trim() || path.join(process.cwd(), 'data'),
+  'auth-sessions.json',
+);
 const MAX_RECORDS = 500;
 
 let queue: Promise<unknown> = Promise.resolve();

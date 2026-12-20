@@ -91,6 +91,7 @@ export async function POST(request: Request) {
       role: session.role,
       setupCompleted: snapshot.restaurant.setupCompleted,
       next: typeof body?.next === 'string' ? body.next : null,
+      mustChangePassword: account.mustChangePassword === true,
     });
     const response = NextResponse.json(
       {

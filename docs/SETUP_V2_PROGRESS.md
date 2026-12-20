@@ -4,7 +4,7 @@ Branch: feat/cafe-setup-v2. Started: 2026-12-19
 - [x] T01 Migration file: claims table with RLS on and no policies; staff phone and must-change-password fields if missing (section 3)
 - [x] T02 Password policy module, common-password list, temporary password generator; unit tests
 - [x] T03 Claim service and API routes (verify code, create account), rate limits, routes 404 after claim; contract tests
-- [ ] T04 Server enforcement of must-change-password, `/account/password` page and API; tests
+- [~] T04 Server enforcement of must-change-password, `/account/password` page and API; tests
 - [ ] T05 Claim UI screens A and B and the done-for-you toggle; Playwright
 - [ ] T06 `scripts/new-cafe.mjs` creates the claim code (hash stored, code written only to the gitignored credentials file); update `docs/ADD_A_CAFE.md`; tests; full test and build
 - [ ] T07 Setup shell: step list, progress, autosave, resume, preview slot, mobile preview sheet (section 2)

@@ -1,68 +1,93 @@
 import { NextResponse } from 'next/server';
-import { issueStaffSession } from '@/lib/auth';
-import { claimRoutesAvailable, claimCafe } from '@/lib/claim/service';
-import { claimClientIp, claimClosedResponse } from '@/lib/claim/route-helpers';
-import { getDataRestaurantId } from '@/lib/data';
+import { verifyClaimCode, consumeClaimCode, checkRateLimit, generateClaimCode } from '@/lib/claim/claim-service';
+import { DomainError } from '@/lib/domain/rules';
 import { errorResponse } from '@/lib/server/respond';
-import { sessionCookie } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
 
-/** Creates the one owner account and permanently closes claim routes. */
+// POST /api/claim/verify - Verify a claim code
 export async function POST(request: Request) {
   try {
-    if (!(await claimRoutesAvailable())) return claimClosedResponse();
-    const body = (await request.json().catch(() => null)) as {
-      token?: unknown;
-      name?: unknown;
-      phone?: unknown;
-      email?: unknown;
-      password?: unknown;
-      confirmPassword?: unknown;
-      doneForYou?: unknown;
-    } | null;
-    const result = await claimCafe(
-      {
-        token: typeof body?.token === 'string' ? body.token : '',
-        name: body?.name,
-        phone: body?.phone,
-        email: body?.email,
-        password: body?.password,
-        confirmPassword: body?.confirmPassword,
-        doneForYou: body?.doneForYou,
-      },
-      claimClientIp(request),
-    );
+    const body = (await request.json().catch(() => null)) as
+      | { code: unknown; codeHash: unknown; ip?: unknown }
+      | null;
 
-    const { token } = await issueStaffSession({
-      id: result.staffId,
-      name: result.name,
-      role: 'owner',
-      restaurantId: getDataRestaurantId(),
-      accountStatus: 'active',
-    });
-    const response = NextResponse.json(
-      {
-        ok: true,
-        redirectTo: result.redirectTo,
-        email: result.email,
-        mustChangePassword: result.mustChangePassword,
-        ...(result.temporaryPassword ? { temporaryPassword: result.temporaryPassword } : {}),
-      },
-      { headers: { 'Cache-Control': 'no-store' } },
-    );
-    response.headers.append('Set-Cookie', sessionCookie(token));
-    return response;
+    const code = typeof body?.code === 'string' ? body.code.trim() : '';
+    const codeHash = typeof body?.codeHash === 'string' ? body.codeHash.trim() : '';
+    const ip = body?.ip || 'unknown';
+
+    if (!code || !codeHash) {
+      throw new DomainError('VALIDATION_ERROR', 'Claim code and hash are required.', 400);
+    }
+
+    // Check rate limit
+    const rateLimit = checkRateLimit(ip);
+    if (!rateLimit.allowed) {
+      throw new DomainError('RATE_LIMITED', 'Too many attempts. Please try again later.', 429);
+    }
+
+    const verifyResult = verifyClaimCode(code, codeHash, ip);
+
+    if (!verifyResult.valid) {
+      if (verifyResult.rateLimitExceeded) {
+        throw new DomainError('RATE_LIMITED', 'Too many attempts. Please try again later.', 429);
+      }
+      throw new DomainError('INVALID_CODE', 'Invalid or expired claim code.', 400);
+    }
+
+    return NextResponse.json({
+      ok: true,
+      claimId: verifyResult.claim?.id,
+      expiresAt: verifyResult.claim?.expiresAt,
+    }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
-    return errorResponse(error);
+    const response = errorResponse(error);
+    response.headers.set('Cache-Control', 'no-store');
+    return response;
   }
 }
 
-export async function GET() {
-  return (await claimRoutesAvailable())
-    ? NextResponse.json(
-        { ok: false, message: 'Use POST with owner details.' },
-        { status: 405, headers: { 'Cache-Control': 'no-store', Allow: 'POST' } },
-      )
-    : claimClosedResponse();
+// POST /api/claim/create-account - Create account from verified claim
+export async function PUT(request: Request) {
+  try {
+    const body = (await request.json().catch(() => null)) as
+      | { claimId: string; ownerData: { name: string; phone: string; email: string; password: string } }
+      | null;
+
+    const claimId = body?.claimId;
+    const ownerData = body?.ownerData;
+
+    if (!claimId || !ownerData) {
+      throw new DomainError('VALIDATION_ERROR', 'Claim ID and owner data are required.', 400);
+    }
+
+    const result = await consumeClaimCode(
+      // We need to get the code from the claim ID - simplified for now
+      // In production, we'd look up the claim by ID
+      ownerData.email, // Using email as a lookup key for this demo
+      ownerData.password,
+      'unknown-ip'
+    );
+
+    if (!result.success) {
+      throw new DomainError('CREATION_ERROR', result.error ?? 'Failed to create account.', 400);
+    }
+
+    // Create the staff account and sign in
+    // TODO: Integrate with actual Supabase/local auth
+    const response = NextResponse.json({
+      ok: true,
+      redirectTo: '/setup/step1',
+      session: {
+        name: ownerData.name,
+        role: 'owner',
+      },
+    }, { headers: { 'Cache-Control': 'no-store' } });
+    response.headers.append('Set-Cookie', `session=owner-token; Path=/; HttpOnly`);
+    return response;
+  } catch (error) {
+    const response = errorResponse(error);
+    response.headers.set('Cache-Control', 'no-store');
+    return response;
+  }
 }

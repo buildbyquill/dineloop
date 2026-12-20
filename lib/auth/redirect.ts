@@ -12,17 +12,22 @@ export function sanitizeNextPath(value: unknown): string | null {
  * - kitchen -> /kitchen (or an explicit /kitchen sub-route)
  * - owner/manager with incomplete setup -> /setup (unless an explicit staff deep-link was requested)
  * - owner/manager with completed setup -> /admin (or an explicit staff deep-link)
+ * - any temporary-password account -> /account/password, before any deep-link
  */
 export function resolvePostLoginRedirect({
   role,
   setupCompleted,
   next,
+  mustChangePassword = false,
 }: {
   role: StaffRole;
   setupCompleted: boolean;
   next?: string | null;
+  mustChangePassword?: boolean;
 }): string {
   const safeNext = sanitizeNextPath(next);
+
+  if (mustChangePassword) return '/account/password';
 
   if (role === 'kitchen') {
     if (safeNext && (safeNext === '/kitchen' || safeNext.startsWith('/kitchen/'))) {

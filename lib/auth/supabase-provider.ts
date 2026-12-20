@@ -64,7 +64,7 @@ export async function findSupabaseStaffByAuthUserId(authUserId: string): Promise
   const context = getContext();
   const { data, error } = await context.client
     .from('staff')
-    .select('auth_user_id, name, role, restaurant_id, account_status')
+    .select('auth_user_id, name, role, restaurant_id, account_status, must_change_password')
     .eq('auth_user_id', authUserId)
     .eq('restaurant_id', context.restaurantId)
     .eq('account_status', 'active')
@@ -87,6 +87,7 @@ export async function findSupabaseStaffByAuthUserId(authUserId: string): Promise
     role: data.role as StaffRole,
     restaurantId: data.restaurant_id,
     accountStatus: 'active',
+    mustChangePassword: data.must_change_password === true,
   };
 }
 

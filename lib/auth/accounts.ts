@@ -108,3 +108,39 @@ export async function authenticate(username: unknown, password: unknown): Promis
   if (typeof password !== 'string' || password.length === 0) return null;
   return verifyPassword(password, account.passwordHash) ? account : null;
 }
+
+export async function createStaffAccount({
+  username,
+  name,
+  password,
+  phone,
+}: {
+  username: string;
+  name: string;
+  password: string;
+  phone?: string;
+}): Promise<StaffAccount> {
+  const normalized = normalizeUsername(username);
+  const accounts = await serialize(readAll);
+  const existing = accounts.find((a) => a.username === normalized);
+  if (existing) {
+    throw new Error('Username or email is already registered.');
+  }
+
+  const now = new Date().toISOString();
+  const newAccount: StaffAccount = {
+    id: `staff_account_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    username: normalized,
+    name: name.trim(),
+    role: 'owner',
+    restaurantId: getConfiguredRestaurantId(process.env, DEMO_RESTAURANT_ID),
+    accountStatus: 'active',
+    passwordHash: hashPassword(password),
+    createdAt: now,
+  };
+
+  accounts.push(newAccount);
+  await fs.mkdir(path.dirname(ACCOUNTS_PATH), { recursive: true });
+  await fs.writeFile(ACCOUNTS_PATH, JSON.stringify(accounts, null, 2), 'utf8');
+  return newAccount;
+}

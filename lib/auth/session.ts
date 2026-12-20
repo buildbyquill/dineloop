@@ -13,6 +13,7 @@ export interface SessionTokenPayload {
   staffId: string;
   iat: number;
   exp: number;
+  mustChangePassword?: boolean;
 }
 
 export interface StaffSession {
@@ -22,6 +23,7 @@ export interface StaffSession {
   role: StaffRole;
   restaurantId: string;
   expiresAt: string;
+  mustChangePassword: boolean;
 }
 
 export interface StaffPrincipal {
@@ -30,6 +32,7 @@ export interface StaffPrincipal {
   role: StaffRole;
   restaurantId: string;
   accountStatus: 'active' | 'disabled';
+  mustChangePassword?: boolean;
 }
 
 export interface SessionStore {
@@ -108,6 +111,7 @@ export async function issueSession(
     staffId: account.id,
     iat: now,
     exp: Math.floor(new Date(record.expiresAt).getTime() / 1000),
+    mustChangePassword: account.mustChangePassword === true,
   });
   return {
     token,
@@ -118,6 +122,7 @@ export async function issueSession(
       role: account.role,
       restaurantId: account.restaurantId,
       expiresAt: record.expiresAt,
+      mustChangePassword: account.mustChangePassword === true,
     },
   };
 }
@@ -188,5 +193,6 @@ export async function resolveSession(
     role: account.role,
     restaurantId: account.restaurantId,
     expiresAt: record.expiresAt,
+    mustChangePassword: account.mustChangePassword === true || payload.mustChangePassword === true,
   };
 }

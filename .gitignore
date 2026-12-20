@@ -22,3 +22,5 @@ playwright-report/
 # Prototype workspaces, not part of Dineloop
 studio flow/
 studioflow/
+
+data/demo-requests.json
