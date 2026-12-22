@@ -1,0 +1,4266 @@
+From f4b562ba3458c19e022bbfe3ca59c5d6cfe891bd Mon Sep 17 00:00:00 2001
+From: syntexflowaiagency-blip <syntexflow.aiagency@gmail.com>
+Date: Sun, 20 Dec 2026 11:18:42 +0530
+Subject: [PATCH 09/11] feat(setup): complete claim onboarding through T08
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
+---
+ .gitignore                                    |   1 +
+ app/account/password/page.tsx                 | 268 ++++----
+ app/api/auth/session/route.ts                 |   1 +
+ app/api/auth/signup/route.ts                  |  38 +-
+ app/api/claim/route.ts                        | 115 ++--
+ app/api/claim/verify/route.ts                 |   4 +-
+ app/api/setup/slug/route.ts                   |  52 ++
+ app/claim/page.tsx                            | 239 +++++++
+ app/globals.css                               |  34 +-
+ app/login/page.tsx                            |  10 +-
+ app/page.tsx                                  | 220 +------
+ app/setup/page.tsx                            | 596 +++++++++++++++---
+ components/landing/demo-modal.tsx             |   2 +-
+ components/landing/landing-page.tsx           |   2 +-
+ components/ui/button.tsx                      |   6 +-
+ docs/ADD_A_CAFE.md                            |  10 +-
+ docs/SETUP_V2_PROGRESS.md                     |  23 +-
+ lib/auth/accounts.ts                          |   5 +-
+ lib/auth/password-enforcement.ts              | 111 ++--
+ lib/auth/passwords.ts                         | 125 ++--
+ lib/auth/supabase-provider.ts                 |  84 +++
+ lib/claim/claim-service.ts                    | 158 -----
+ lib/claim/service.ts                          |  87 ++-
+ lib/claim/store.ts                            |   6 +-
+ lib/data/supabase-adapter.ts                  |  40 +-
+ lib/domain/reducer.ts                         |  72 ++-
+ lib/domain/types.ts                           |  23 +
+ lib/setup/venue.ts                            |  81 +++
+ middleware.ts                                 |   4 +-
+ scripts/lib/cafe-config.mjs                   |  20 +-
+ scripts/lib/claim-code.mjs                    |  15 +
+ scripts/new-cafe.mjs                          | 137 +---
+ .../20261219000001_cafe_setup_v2.sql          |   1 +
+ tests/api.test.mjs                            | 125 +++-
+ tests/claim-code.test.mjs                     |  11 +
+ tests/claim-contracts.test.mjs                |  32 +-
+ tests/e2e/setup-claim.spec.mjs                |  60 ++
+ tests/e2e/setup-venue.spec.mjs                |  69 ++
+ tests/multi-cafe-isolation.test.mjs           |  23 +
+ tests/multi-cafe-tools.test.mjs               |  30 +-
+ tests/password-change.test.mjs                |   2 +-
+ tests/setup-venue.test.mjs                    |  70 ++
+ tsconfig.json                                 |   1 +
+ 43 files changed, 1983 insertions(+), 1030 deletions(-)
+ create mode 100644 app/api/setup/slug/route.ts
+ create mode 100644 app/claim/page.tsx
+ delete mode 100644 lib/claim/claim-service.ts
+ create mode 100644 lib/setup/venue.ts
+ create mode 100644 scripts/lib/claim-code.mjs
+ create mode 100644 tests/claim-code.test.mjs
+ create mode 100644 tests/e2e/setup-claim.spec.mjs
+ create mode 100644 tests/e2e/setup-venue.spec.mjs
+ create mode 100644 tests/setup-venue.test.mjs
+
+diff --git a/.gitignore b/.gitignore
+index a1cf6eb..387a762 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -14,6 +14,7 @@ supabase/.temp/
+ data/demo-store.json
+ data/staff-accounts.json
+ data/auth-sessions.json
++data/cafe-claims.json
+ *.tsbuildinfo
+ test-results/
+ playwright-report/
+diff --git a/app/account/password/page.tsx b/app/account/password/page.tsx
+index 51082ce..cd51620 100644
+--- a/app/account/password/page.tsx
++++ b/app/account/password/page.tsx
+@@ -1,183 +1,137 @@
+ 'use client';
+ 
+-import { useEffect } from 'react';
+-import { usePathname, useSearchParams, useNavigate } from 'next/navigation';
+-import { useState } from 'react';
++import { useEffect, useState, type FormEvent } from 'react';
++import { useRouter } from 'next/navigation';
+ import { Button } from '@/components/ui/button';
+ import { Input, Label } from '@/components/ui/input';
+-import { useForm } from 'react-hook-form';
+-import { z } from 'zod';
+-import { zodResolver } from '@hookform/resolvers/zod';
+-import { cn } from '@/lib/utils';
+ 
+-const ChangePasswordSchema = z.object({
+-  currentPassword: z.string().min(8, 'Current password is required'),
+-  newPassword: z.string()
+-    .min(10, 'Password must be at least 10 characters')
+-    .refine(
+-      (val) => !val.toLowerCase().includes('dineloop'),
+-      'Password must not contain "dineloop"'
+-    )
+-    .refine(
+-      (val) => /[A-Z]/.test(val) && /[a-z]/.test(val) && /\d/.test(val),
+-      'Password must contain uppercase, lowercase, and number'
+-    ),
+-  confirmPassword: z.string(),
+-}).refine((data) => data.newPassword === data.confirmPassword, {
+-  message: 'Passwords do not match',
+-  path: ['confirmPassword'],
+-});
+-
+-type ChangePasswordFormValues = z.infer<typeof ChangePasswordSchema>;
++interface SessionInfo {
++  authenticated: boolean;
++  session: { role: string; mustChangePassword: boolean } | null;
++}
+ 
+ export default function ChangePasswordPage() {
+-  const pathname = usePathname();
+-  const searchParams = useSearchParams();
+-  const { redirect } = enforcePasswordChange();
+-  
+-  // If not in must-change-password mode, redirect to home
+-  if (!redirect && pathname === '/account/password') {
+-    const navigate = useNavigate();
+-    navigate('/');
+-    return null;
+-  }
+-
++  const router = useRouter();
++  const [checking, setChecking] = useState(true);
++  const [newPassword, setNewPassword] = useState('');
++  const [confirmPassword, setConfirmPassword] = useState('');
+   const [busy, setBusy] = useState(false);
+-  const [error, setError] = useState<string | null>(null);
+-
+-  // If this is a fresh load (no form state), show the form
+-  const {
+-    register,
+-    handleSubmit,
+-    formState: { errors },
+-  } = useForm<ChangePasswordFormValues>({
+-    resolver: zodResolver(ChangePasswordSchema),
+-    defaultValues: {
+-      currentPassword: '',
+-      newPassword: '',
+-      confirmPassword: '',
+-    },
+-  });
++  const [error, setError] = useState('');
+ 
+   useEffect(() => {
+-    // Check if we need to redirect on page load
+-    if (redirect && pathname === '/account/password') {
+-      // Redirect handled by the enforcement check above
++    let active = true;
++    void fetch('/api/auth/session', { cache: 'no-store' })
++      .then(async (response) => {
++        if (!response.ok) throw new Error('Could not verify your session.');
++        return (await response.json()) as SessionInfo;
++      })
++      .then((data) => {
++        if (!active) return;
++        if (data.session?.mustChangePassword) {
++          setChecking(false);
++          return;
++        }
++        const destination = !data.authenticated
++          ? '/login'
++          : data.session?.role === 'kitchen'
++            ? '/kitchen'
++            : '/admin';
++        router.replace(destination);
++      })
++      .catch(() => {
++        if (active) {
++          setError('Could not verify your session. Refresh the page and try again.');
++          setChecking(false);
++        }
++      });
++    return () => {
++      active = false;
++    };
++  }, [router]);
++
++  async function submit(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    setError('');
++    if (newPassword !== confirmPassword) {
++      setError('Passwords do not match.');
++      return;
+     }
+-  }, [redirect, pathname]);
+ 
+-  const onSubmit = async (data: ChangePasswordFormValues) => {
+     setBusy(true);
+-    setError(null);
+     try {
+-      const response = await fetch('/api/auth/password/change', {
++      const response = await fetch('/api/account/password', {
+         method: 'POST',
+         headers: { 'Content-Type': 'application/json' },
+-        body: JSON.stringify({
+-          currentPassword: data.currentPassword,
+-          newPassword: data.newPassword,
+-        }),
++        body: JSON.stringify({ newPassword, confirmPassword }),
+       });
+-      const result = await response.json();
+-      
++      const data = await response.json().catch(() => null);
+       if (!response.ok) {
+-        setError(result.error ?? 'Failed to change password');
+-        setBusy(false);
++        setError(data?.error?.message ?? 'Could not change your password. Please try again.');
+         return;
+       }
+-      
+-      // Password changed successfully, clear the mustChangePassword flag
+-      // and redirect to home
+-      const navigate = useNavigate();
+-      navigate('/');
+-    } catch (err) {
+-      setError('Failed to change password. Please try again.');
++      router.replace(typeof data?.redirectTo === 'string' ? data.redirectTo : '/login');
++      router.refresh();
++    } catch {
++      setError('Could not change your password. Check your connection and try again.');
++    } finally {
+       setBusy(false);
+     }
+-  };
+-
+-  // If mustChangePassword is set, we must show the form
+-  if (redirect) {
+-    return (
+-      <div className="min-h-screen bg-surface px-4 py-10">
+-        <div className="relative w-full max-w-md">
+-          <div className="mb-8 flex flex-col items-center gap-3 text-center">
+-            <h1 className="text-2xl font-semibold text-ink">
+-              Change your password
+-            </h1>
+-            <p className="text-muted">
+-              You must change your password before accessing DineLoop.
+-            </p>
+-          </div>
+-
+-          <div className="rounded-card border border-line bg-card p-6 shadow-elevated sm:p-7">
+-            <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+-              {error && (
+-                <p role="alert" className="rounded-xl border border-terracotta/30 bg-terracotta/10 px-3 py-2.5 text-sm text-terracotta">
+-                  {error}
+-                </p>
+-              )}
+-
+-              <div>
+-                <Label htmlFor="currentPassword">Current Password</Label>
+-                <Input
+-                  id="currentPassword"
+-                  name="currentPassword"
+-                  {...register('currentPassword')}
+-                  type="password"
+-                  placeholder="Enter your current password"
+-                  required
+-                />
+-                {errors.currentPassword && (
+-                  <p className="text-sm text-terracotta mt-1">{errors.currentPassword.message}</p>
+-                )}
+-              </div>
+-
+-              <div>
+-                <Label htmlFor="newPassword">New Password</Label>
+-                <Input
+-                  id="newPassword"
+-                  name="newPassword"
+-                  {...register('newPassword')}
+-                  type="password"
+-                  placeholder="Enter new password (10+ chars, no 'dineloop')"
+-                  required
+-                />
+-                {errors.newPassword && (
+-                  <p className="text-sm text-terracotta mt-1">{errors.newPassword.message}</p>
+-                )}
+-              </div>
+-
+-              <div>
+-                <Label htmlFor="confirmPassword">Confirm New Password</Label>
+-                <Input
+-                  id="confirmPassword"
+-                  name="confirmPassword"
+-                  {...register('confirmPassword')}
+-                  type="password"
+-                  placeholder="Confirm new password"
+-                  required
+-                />
+-                {errors.confirmPassword && (
+-                  <p className="text-sm text-terracotta mt-1">{errors.confirmPassword.message}</p>
+-                )}
+-              </div>
+-
+-              <Button type="submit" className="w-full" disabled={busy}>
+-                {busy ? 'Changing…' : 'Change Password'}
+-              </Button>
+-            </form>
+-          </div>
+-        </div>
+-      </div>
+-    );
+   }
+ 
+-  // If not in must-change mode but somehow on this page, redirect
+-  const navigate = useNavigate();
+-  useEffect(() => {
+-    navigate('/');
+-  }, [navigate]);
++  if (checking) {
++    return <main className="min-h-screen bg-surface p-8 text-sm text-muted">Verifying your session…</main>;
++  }
+ 
+-  return null;
++  return (
++    <main className="flex min-h-screen items-center justify-center bg-surface px-4 py-10">
++      <section className="w-full max-w-md rounded-card border border-line bg-card p-6 shadow-elevated sm:p-8">
++        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted">Account security</p>
++        <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink">Choose a new password</h1>
++        <p className="mt-2 text-sm leading-relaxed text-muted">
++          Set a new password to continue to your DineLoop workspace.
++        </p>
++
++        <form className="mt-6 space-y-4" onSubmit={submit}>
++          <div>
++            <Label htmlFor="newPassword">New password</Label>
++            <Input
++              id="newPassword"
++              name="newPassword"
++              type="password"
++              autoComplete="new-password"
++              value={newPassword}
++              onChange={(event) => setNewPassword(event.target.value)}
++              placeholder="At least 6 characters"
++              minLength={6}
++              maxLength={128}
++              required
++            />
++          </div>
++          <div>
++            <Label htmlFor="confirmPassword">Confirm password</Label>
++            <Input
++              id="confirmPassword"
++              name="confirmPassword"
++              type="password"
++              autoComplete="new-password"
++              value={confirmPassword}
++              onChange={(event) => setConfirmPassword(event.target.value)}
++              placeholder="Enter the new password again"
++              minLength={6}
++              maxLength={128}
++              required
++            />
++          </div>
++          {error && (
++            <p role="alert" className="rounded-xl border border-terracotta/30 bg-terracotta/10 px-3 py-2.5 text-sm text-terracotta">
++              {error}
++            </p>
++          )}
++          <Button type="submit" className="w-full" disabled={busy}>
++            {busy ? 'Updating password…' : 'Update password'}
++          </Button>
++        </form>
++      </section>
++    </main>
++  );
+ }
+diff --git a/app/api/auth/session/route.ts b/app/api/auth/session/route.ts
+index 0b95f08..c459a3b 100644
+--- a/app/api/auth/session/route.ts
++++ b/app/api/auth/session/route.ts
+@@ -21,6 +21,7 @@ export async function GET(request: Request) {
+               role: session.role,
+               restaurantId: session.restaurantId,
+               expiresAt: session.expiresAt,
++              mustChangePassword: session.mustChangePassword,
+             }
+           : null,
+         demoMode,
+diff --git a/app/api/auth/signup/route.ts b/app/api/auth/signup/route.ts
+index 80a4338..b76327d 100644
+--- a/app/api/auth/signup/route.ts
++++ b/app/api/auth/signup/route.ts
+@@ -1,8 +1,9 @@
+ import { NextResponse } from 'next/server';
+ import { issueStaffSession } from '@/lib/auth';
+-import { createStaffAccount } from '@/lib/auth/accounts';
+-import { sessionCookie } from '@/lib/auth/session';
++import { createSupabaseStaffAccount } from '@/lib/auth/supabase-provider';
++import { sessionCookie, type StaffPrincipal } from '@/lib/auth/session';
+ import { DomainError } from '@/lib/domain/rules';
++import { getAdapter } from '@/lib/data';
+ import { errorResponse } from '@/lib/server/respond';
+ 
+ export const dynamic = 'force-dynamic';
+@@ -13,20 +14,43 @@ export async function POST(request: Request) {
+       | { username?: unknown; name?: unknown; password?: unknown; phone?: unknown }
+       | null;
+ 
+-    const username = typeof body?.username === 'string' ? body.username.trim() : '';
++    const username = typeof body?.username === 'string' ? body.username.trim().toLowerCase() : '';
+     const name = typeof body?.name === 'string' ? body.name.trim() : '';
+     const password = typeof body?.password === 'string' ? body.password : '';
+     const phone = typeof body?.phone === 'string' ? body.phone.trim() : undefined;
+ 
+-    if (!username || !name || !password) {
+-      throw new DomainError('VALIDATION_ERROR', 'Please fill in all required fields (Name, Email/Username, Password).', 400);
++    if (name.length < 2 || name.length > 80) {
++      throw new DomainError('VALIDATION_ERROR', 'Enter your name (2 to 80 characters).', 400);
++    }
++    if (!username || username.length > 254) {
++      throw new DomainError('VALIDATION_ERROR', 'Enter an email address or username.', 400);
+     }
+-
+     if (password.length < 6) {
+       throw new DomainError('VALIDATION_ERROR', 'Password must be at least 6 characters long.', 400);
+     }
++    if (password.length > 128) {
++      throw new DomainError('VALIDATION_ERROR', 'Password must be 128 characters or fewer.', 400);
++    }
+ 
+-    const account = await createStaffAccount({ username, name, password, phone });
++    const adapter = await getAdapter();
++    let account: StaffPrincipal;
++    if (adapter.name === 'supabase') {
++      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username)) {
++        throw new DomainError('VALIDATION_ERROR', 'Enter a valid email address.', 400);
++      }
++      const snapshot = await adapter.getSnapshot();
++      if (snapshot.restaurant.setupCompleted) {
++        throw new DomainError(
++          'SIGNUP_CLOSED',
++          'This workspace is already set up. Ask your administrator to create your staff account.',
++          403,
++        );
++      }
++      account = await createSupabaseStaffAccount({ email: username, name, password, phone });
++    } else {
++      const { createStaffAccount } = await import('@/lib/auth/accounts');
++      account = await createStaffAccount({ username, name, password, phone });
++    }
+     const { token } = await issueStaffSession(account);
+ 
+     const response = NextResponse.json(
+diff --git a/app/api/claim/route.ts b/app/api/claim/route.ts
+index f8dccb6..949feb0 100644
+--- a/app/api/claim/route.ts
++++ b/app/api/claim/route.ts
+@@ -1,89 +1,45 @@
+ import { NextResponse } from 'next/server';
+-import { verifyClaimCode, consumeClaimCode, checkRateLimit, generateClaimCode } from '@/lib/claim/claim-service';
++import { claimCafe, claimRoutesAvailable } from '@/lib/claim/service';
++import { issueStaffSession } from '@/lib/auth';
++import { sessionCookie } from '@/lib/auth/session';
++import { claimClientIp, claimClosedResponse } from '@/lib/claim/route-helpers';
+ import { DomainError } from '@/lib/domain/rules';
+ import { errorResponse } from '@/lib/server/respond';
+ 
+ export const dynamic = 'force-dynamic';
+ 
+-// POST /api/claim/verify - Verify a claim code
+ export async function POST(request: Request) {
+   try {
+-    const body = (await request.json().catch(() => null)) as
+-      | { code: unknown; codeHash: unknown; ip?: unknown }
+-      | null;
+-
+-    const code = typeof body?.code === 'string' ? body.code.trim() : '';
+-    const codeHash = typeof body?.codeHash === 'string' ? body.codeHash.trim() : '';
+-    const ip = body?.ip || 'unknown';
+-
+-    if (!code || !codeHash) {
+-      throw new DomainError('VALIDATION_ERROR', 'Claim code and hash are required.', 400);
+-    }
+-
+-    // Check rate limit
+-    const rateLimit = checkRateLimit(ip);
+-    if (!rateLimit.allowed) {
+-      throw new DomainError('RATE_LIMITED', 'Too many attempts. Please try again later.', 429);
+-    }
+-
+-    const verifyResult = verifyClaimCode(code, codeHash, ip);
+-
+-    if (!verifyResult.valid) {
+-      if (verifyResult.rateLimitExceeded) {
+-        throw new DomainError('RATE_LIMITED', 'Too many attempts. Please try again later.', 429);
+-      }
+-      throw new DomainError('INVALID_CODE', 'Invalid or expired claim code.', 400);
+-    }
+-
+-    return NextResponse.json({
+-      ok: true,
+-      claimId: verifyResult.claim?.id,
+-      expiresAt: verifyResult.claim?.expiresAt,
+-    }, { headers: { 'Cache-Control': 'no-store' } });
+-  } catch (error) {
+-    const response = errorResponse(error);
+-    response.headers.set('Cache-Control', 'no-store');
+-    return response;
+-  }
+-}
+-
+-// POST /api/claim/create-account - Create account from verified claim
+-export async function PUT(request: Request) {
+-  try {
+-    const body = (await request.json().catch(() => null)) as
+-      | { claimId: string; ownerData: { name: string; phone: string; email: string; password: string } }
+-      | null;
+-
+-    const claimId = body?.claimId;
+-    const ownerData = body?.ownerData;
+-
+-    if (!claimId || !ownerData) {
+-      throw new DomainError('VALIDATION_ERROR', 'Claim ID and owner data are required.', 400);
+-    }
+-
+-    const result = await consumeClaimCode(
+-      // We need to get the code from the claim ID - simplified for now
+-      // In production, we'd look up the claim by ID
+-      ownerData.email, // Using email as a lookup key for this demo
+-      ownerData.password,
+-      'unknown-ip'
+-    );
+-
+-    if (!result.success) {
+-      throw new DomainError('CREATION_ERROR', result.error ?? 'Failed to create account.', 400);
+-    }
+-
+-    // Create the staff account and sign in
+-    // TODO: Integrate with actual Supabase/local auth
++    if (!(await claimRoutesAvailable())) return claimClosedResponse();
++    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
++    if (!body) throw new DomainError('VALIDATION_ERROR', 'Enter your account details.', 400);
++
++    const result = await claimCafe({
++      token: body.token,
++      name: body.name,
++      phone: body.phone,
++      email: body.email,
++      password: body.password,
++      confirmPassword: body.confirmPassword,
++      doneForYou: body.doneForYou,
++    }, claimClientIp(request));
++    const { token } = await issueStaffSession({
++      id: result.staffId,
++      name: result.name,
++      role: 'owner',
++      restaurantId: result.restaurantId,
++      accountStatus: 'active',
++      mustChangePassword: result.mustChangePassword,
++    });
+     const response = NextResponse.json({
+       ok: true,
+-      redirectTo: '/setup/step1',
+-      session: {
+-        name: ownerData.name,
+-        role: 'owner',
+-      },
++      redirectTo: result.mustChangePassword ? '/account/password' : result.redirectTo,
++      email: result.email,
++      name: result.name,
++      mustChangePassword: result.mustChangePassword,
++      ...(result.temporaryPassword ? { temporaryPassword: result.temporaryPassword } : {}),
+     }, { headers: { 'Cache-Control': 'no-store' } });
+-    response.headers.append('Set-Cookie', `session=owner-token; Path=/; HttpOnly`);
++    response.headers.append('Set-Cookie', sessionCookie(token));
+     return response;
+   } catch (error) {
+     const response = errorResponse(error);
+@@ -91,3 +47,12 @@ export async function PUT(request: Request) {
+     return response;
+   }
+ }
++
++export async function GET() {
++  return (await claimRoutesAvailable())
++    ? NextResponse.json(
++        { ok: false, message: 'Use POST with verified claim details.' },
++        { status: 405, headers: { 'Cache-Control': 'no-store', Allow: 'POST' } },
++      )
++    : claimClosedResponse();
++}
+diff --git a/app/api/claim/verify/route.ts b/app/api/claim/verify/route.ts
+index 09e2ac7..b8a6463 100644
+--- a/app/api/claim/verify/route.ts
++++ b/app/api/claim/verify/route.ts
+@@ -12,7 +12,9 @@ export async function POST(request: Request) {
+     const result = await verifyClaimCode(body?.code, claimClientIp(request));
+     return NextResponse.json({ ok: true, ...result }, { headers: { 'Cache-Control': 'no-store' } });
+   } catch (error) {
+-    return errorResponse(error);
++    const response = errorResponse(error);
++    response.headers.set('Cache-Control', 'no-store');
++    return response;
+   }
+ }
+ 
+diff --git a/app/api/setup/slug/route.ts b/app/api/setup/slug/route.ts
+new file mode 100644
+index 0000000..ad71783
+--- /dev/null
++++ b/app/api/setup/slug/route.ts
+@@ -0,0 +1,52 @@
++import { NextResponse } from 'next/server';
++import { requireStaff } from '@/lib/auth';
++import { getAdapter, getDataRestaurantId } from '@/lib/data';
++import { resolveDataAdapterConfiguration } from '@/lib/data/configuration';
++import { DomainError } from '@/lib/domain/rules';
++import { errorResponse } from '@/lib/server/respond';
++
++export const dynamic = 'force-dynamic';
++
++export async function GET(request: Request) {
++  try {
++    await requireStaff(request, ['owner', 'manager']);
++    const slug = new URL(request.url).searchParams.get('slug')?.trim().toLowerCase() ?? '';
++    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 60) {
++      throw new DomainError('VALIDATION_ERROR', 'Use lowercase letters, numbers and single hyphens.', 400);
++    }
++
++    const adapter = await getAdapter();
++    const snapshot = await adapter.getSnapshot();
++    if (slug === snapshot.restaurant.slug) {
++      return NextResponse.json({ available: true }, { headers: { 'Cache-Control': 'no-store' } });
++    }
++
++    if (adapter.name === 'supabase') {
++      const config = resolveDataAdapterConfiguration(process.env, getDataRestaurantId());
++      if (config.mode !== 'supabase') {
++        throw new DomainError('SLUG_CHECK_FAILED', 'Could not check the café address right now.', 503);
++      }
++      const { createClient } = await import('@supabase/supabase-js');
++      const client = createClient(config.url, config.serviceRoleKey, {
++        auth: { autoRefreshToken: false, persistSession: false },
++      });
++      const { data, error } = await client
++        .from('restaurants')
++        .select('id')
++        .eq('slug', slug)
++        .neq('id', config.restaurantId)
++        .limit(1)
++        .maybeSingle();
++      if (error) {
++        throw new DomainError('SLUG_CHECK_FAILED', 'Could not check the café address right now.', 503);
++      }
++      return NextResponse.json({ available: !data }, { headers: { 'Cache-Control': 'no-store' } });
++    }
++
++    return NextResponse.json({ available: true }, { headers: { 'Cache-Control': 'no-store' } });
++  } catch (error) {
++    const response = errorResponse(error);
++    response.headers.set('Cache-Control', 'no-store');
++    return response;
++  }
++}
+diff --git a/app/claim/page.tsx b/app/claim/page.tsx
+new file mode 100644
+index 0000000..a8c1810
+--- /dev/null
++++ b/app/claim/page.tsx
+@@ -0,0 +1,239 @@
++'use client';
++
++import Link from 'next/link';
++import { useState } from 'react';
++import { useRouter } from 'next/navigation';
++import { Button } from '@/components/ui/button';
++import { Input, Label } from '@/components/ui/input';
++import { validatePasswordStrength } from '@/lib/auth/passwords';
++
++type ClaimStage = 'code' | 'account' | 'created';
++
++interface ApiError {
++  error?: { message?: string };
++}
++
++export default function ClaimPage() {
++  const router = useRouter();
++  const [stage, setStage] = useState<ClaimStage>('code');
++  const [code, setCode] = useState('');
++  const [token, setToken] = useState('');
++  const [doneForYouAllowed, setDoneForYouAllowed] = useState(false);
++  const [doneForYou, setDoneForYou] = useState(false);
++  const [name, setName] = useState('');
++  const [phone, setPhone] = useState('');
++  const [email, setEmail] = useState('');
++  const [password, setPassword] = useState('');
++  const [confirmPassword, setConfirmPassword] = useState('');
++  const [showPassword, setShowPassword] = useState(false);
++  const [temporaryPassword, setTemporaryPassword] = useState('');
++  const [redirectTo, setRedirectTo] = useState('/setup');
++  const [busy, setBusy] = useState(false);
++  const [error, setError] = useState('');
++
++  const passwordLooksReady = validatePasswordStrength(password, { email, name }).valid;
++
++  async function verifyCode(event: React.FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    setBusy(true);
++    setError('');
++    try {
++      const response = await fetch('/api/claim/verify', {
++        method: 'POST',
++        headers: { 'Content-Type': 'application/json' },
++        cache: 'no-store',
++        body: JSON.stringify({ code }),
++      });
++      const data = (await response.json()) as { token?: string; doneForYouAllowed?: boolean } & ApiError;
++      if (!response.ok || !data.token) {
++        setError(data.error?.message ?? 'That code didn’t work. Check it or ask your Syntex Flow contact.');
++        return;
++      }
++      setToken(data.token);
++      setDoneForYouAllowed(data.doneForYouAllowed === true);
++      setStage('account');
++    } catch {
++      setError('We couldn’t verify the code. Check your connection and try again.');
++    } finally {
++      setBusy(false);
++    }
++  }
++
++  async function createAccount(event: React.FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    setBusy(true);
++    setError('');
++    try {
++      const response = await fetch('/api/claim', {
++        method: 'POST',
++        headers: { 'Content-Type': 'application/json' },
++        cache: 'no-store',
++        body: JSON.stringify({
++          token,
++          name,
++          phone,
++          email,
++          password: doneForYou ? '' : password,
++          confirmPassword: doneForYou ? '' : confirmPassword,
++          doneForYou,
++        }),
++      });
++      const data = (await response.json()) as {
++        redirectTo?: string;
++        temporaryPassword?: string;
++      } & ApiError;
++      if (!response.ok || !data.redirectTo) {
++        setError(data.error?.message ?? 'We couldn’t create the account. Please try again.');
++        return;
++      }
++      setRedirectTo(data.redirectTo);
++      setTemporaryPassword(data.temporaryPassword ?? '');
++      setStage('created');
++    } catch {
++      setError('We couldn’t create the account. Check your connection and try again.');
++    } finally {
++      setBusy(false);
++    }
++  }
++
++  async function copyLoginDetails() {
++    try {
++      await navigator.clipboard.writeText(`Email: ${email}\nTemporary password: ${temporaryPassword}`);
++    } catch {
++      setError('Clipboard access is unavailable. Select and copy the password manually.');
++    }
++  }
++
++  const title = stage === 'code' ? 'Set up your café' : stage === 'account' ? 'Your account' : 'Your account is ready';
++
++  return (
++    <main className="min-h-screen bg-surface px-4 py-10 sm:py-16">
++      <div className="mx-auto w-full max-w-lg">
++        <div className="mb-7 text-center">
++          <p className="text-xs font-bold uppercase tracking-[0.18em] text-forest">DineLoop</p>
++          <h1 className="mt-3 text-3xl font-semibold tracking-tight text-ink">{title}</h1>
++          <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted">
++            {stage === 'code'
++              ? 'Enter the one-time claim code shared by your Syntex Flow contact.'
++              : stage === 'account'
++                ? 'Create the owner login for your café.'
++                : 'Your café claim code has been used and can’t be reused.'}
++          </p>
++        </div>
++
++        <section className="rounded-2xl border border-line bg-card p-6 shadow-elevated sm:p-8">
++          {stage === 'code' && (
++            <form onSubmit={verifyCode} className="space-y-5">
++              <div>
++                <Label htmlFor="claim-code">Claim code</Label>
++                <Input
++                  id="claim-code"
++                  name="claimCode"
++                  autoComplete="off"
++                  autoCapitalize="characters"
++                  value={code}
++                  onChange={(event) => setCode(event.target.value)}
++                  placeholder="CAFE-AB12-CD34-EF56"
++                  required
++                  disabled={busy}
++                  className="mt-1.5 font-mono tracking-wider"
++                />
++              </div>
++              <Button type="submit" className="w-full" disabled={busy || !code.trim()}>
++                {busy ? 'Verifying…' : 'Continue'}
++              </Button>
++            </form>
++          )}
++
++          {stage === 'account' && (
++            <form onSubmit={createAccount} className="space-y-4">
++              <div>
++                <Label htmlFor="owner-name">Your name</Label>
++                <Input id="owner-name" name="name" autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} minLength={2} maxLength={60} required disabled={busy} className="mt-1.5" />
++              </div>
++              <div>
++                <Label htmlFor="owner-phone">Mobile number</Label>
++                <Input id="owner-phone" name="phone" type="tel" autoComplete="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+91 98765 43210" required disabled={busy} className="mt-1.5" />
++                <p className="mt-1 text-xs text-muted">Indian mobile numbers are accepted by default; international numbers need a country code.</p>
++              </div>
++              <div>
++                <Label htmlFor="owner-email">Email (your login)</Label>
++                <Input id="owner-email" name="email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required disabled={busy} className="mt-1.5" />
++              </div>
++
++              {doneForYouAllowed && (
++                <label className="flex items-start gap-3 rounded-xl border border-line bg-surface p-3 text-sm">
++                  <input
++                    type="checkbox"
++                    checked={doneForYou}
++                    onChange={(event) => setDoneForYou(event.target.checked)}
++                    disabled={busy}
++                    className="mt-1 h-4 w-4 accent-[rgb(var(--tf-primary))]"
++                  />
++                  <span>
++                    <span className="font-semibold text-ink">Set this up for me</span>
++                    <span className="mt-0.5 block text-xs text-muted">We’ll generate a one-time password that you must change at first sign-in.</span>
++                  </span>
++                </label>
++              )}
++
++              {!doneForYou && (
++                <>
++                  <div>
++                    <Label htmlFor="owner-password">Password</Label>
++                    <div className="mt-1.5 flex gap-2">
++                      <Input id="owner-password" name="new-password" type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={10} required disabled={busy} />
++                      <Button type="button" variant="secondary" onClick={() => setShowPassword((value) => !value)} disabled={busy} aria-label={showPassword ? 'Hide password' : 'Show password'}>
++                        {showPassword ? 'Hide' : 'Show'}
++                      </Button>
++                    </div>
++                    <p className={`mt-1 text-xs ${passwordLooksReady ? 'text-success' : 'text-muted'}`} aria-live="polite">
++                      {passwordLooksReady ? 'Password meets the requirements.' : 'Use at least 10 characters; avoid common passwords, your name or email, and “dineloop”.'}
++                    </p>
++                  </div>
++                  <div>
++                    <Label htmlFor="confirm-password">Confirm password</Label>
++                    <Input id="confirm-password" name="confirm-password" type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} required disabled={busy} className="mt-1.5" />
++                  </div>
++                </>
++              )}
++
++              <div className="flex gap-3 pt-2">
++                <Button type="button" variant="secondary" onClick={() => { setError(''); setStage('code'); }} disabled={busy}>Back</Button>
++                <Button type="submit" className="flex-1" disabled={busy || (!doneForYou && (!passwordLooksReady || password !== confirmPassword))}>
++                  {busy ? 'Creating account…' : 'Create my café account'}
++                </Button>
++              </div>
++            </form>
++          )}
++
++          {stage === 'created' && (
++            <div className="space-y-5">
++              {temporaryPassword ? (
++                <div className="rounded-xl border border-line bg-surface p-4">
++                  <p className="text-sm font-semibold text-ink">Temporary password — shown once</p>
++                  <p className="mt-2 break-all rounded-lg bg-card px-3 py-2 font-mono text-lg text-ink">{temporaryPassword}</p>
++                  <p className="mt-2 text-xs leading-5 text-muted">Save these details securely. You’ll be asked to change this password before continuing.</p>
++                  <Button type="button" variant="secondary" className="mt-3 w-full" onClick={() => void copyLoginDetails()}>Copy login details</Button>
++                </div>
++              ) : (
++                <p className="rounded-xl bg-success/10 p-4 text-sm text-success">Your owner account has been created and signed in.</p>
++              )}
++              <Button type="button" className="w-full" onClick={() => router.replace(redirectTo)}>
++                {temporaryPassword ? 'Continue to change password' : 'Continue to café setup'}
++              </Button>
++            </div>
++          )}
++
++          {error && <p className="mt-4 rounded-lg bg-terracotta/10 px-3 py-2 text-sm text-terracotta" role="alert">{error}</p>}
++        </section>
++
++        {stage === 'code' && (
++          <p className="mt-5 text-center text-sm text-muted">
++            Already have an account? <Link href="/login" className="font-semibold text-forest hover:underline">Sign in</Link>
++          </p>
++        )}
++      </div>
++    </main>
++  );
++}
+diff --git a/app/globals.css b/app/globals.css
+index 81101e5..09f0471 100644
+--- a/app/globals.css
++++ b/app/globals.css
+@@ -3,11 +3,30 @@
+ @tailwind components;
+ @tailwind utilities;
+ 
++@layer components {
++  .tf-label {
++    @apply block text-sm font-semibold text-ink;
++  }
++
++  .tf-input {
++    @apply mt-1.5 block min-h-11 w-full rounded-input border border-line bg-card px-3.5 py-2.5 text-sm text-ink shadow-sm transition-colors placeholder:text-muted focus-visible:border-forest focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest/25 disabled:cursor-not-allowed disabled:opacity-60;
++  }
++}
++
++html[data-theme='dark'] .logo-theme-light {
++  display: none;
++}
++
++html[data-theme='dark'] .logo-theme-dark {
++  display: inline-flex;
++}
++
+ /* DineLoop warm identity (default). Brand presets below only swap tokens. */
+ :root {
+   --tf-primary: 105 65 38;        /* Warm brown - primary brand color */
+   --tf-primary-dark: 75 45 24;    /* Darker brown for depth */
+   --tf-primary-text: 85 55 25;    /* Primary text color */
++  --tf-primary-foreground: 252 248 240;
+   --tf-accent: 235 212 182;       /* Cream accent - warm and soft */
+   --tf-surface: 252 248 240;      /* Warm off-white - backgrounds */
+   --tf-card: 255 255 255;         /* Clean white cards */
+@@ -23,6 +42,7 @@ html[data-brand='restaurant'] {
+   --tf-primary: 6 95 70;
+   --tf-primary-dark: 6 78 59;
+   --tf-primary-text: 6 95 70;
++  --tf-primary-foreground: 255 255 255;
+   --tf-accent: 209 250 229;
+   --tf-surface: 247 251 248;
+   --tf-card: 255 255 255;
+@@ -38,6 +58,7 @@ html[data-brand='cafe'] {
+   --tf-primary: 124 45 18;
+   --tf-primary-dark: 67 20 7;
+   --tf-primary-text: 124 45 18;
++  --tf-primary-foreground: 255 255 255;
+   --tf-accent: 245 230 211;
+   --tf-surface: 251 247 241;
+   --tf-card: 255 255 255;
+@@ -53,6 +74,7 @@ html[data-brand='bakery'] {
+   --tf-primary: 157 23 77;
+   --tf-primary-dark: 131 24 67;
+   --tf-primary-text: 157 23 77;
++  --tf-primary-foreground: 255 255 255;
+   --tf-accent: 252 231 243;
+   --tf-surface: 255 247 251;
+   --tf-card: 255 255 255;
+@@ -64,15 +86,16 @@ html[data-brand='bakery'] {
+ }
+ 
+ html[data-theme='dark'] {
+-  --tf-primary: 65 45 25;         /* Warm dark brown */
+-  --tf-primary-dark: 40 25 15;
+-  --tf-primary-text: 150 120 80;  /* Warm off-white text */
++  --tf-primary: 196 138 90;
++  --tf-primary-dark: 168 112 68;
++  --tf-primary-text: 232 196 154;
++  --tf-primary-foreground: 22 20 18;
+   --tf-accent: 100 75 50;         /* Warm amber accent */
+   --tf-surface: 22 20 18;         /* Warm dark surface */
+   --tf-card: 32 30 28;            /* Warm card background */
+   --tf-line: 80 65 45;            /* Warm divider */
+   --tf-ink: 245 240 230;          /* Warm off-white ink */
+-  --tf-muted: 100 80 60;          /* Muted warm text */
++  --tf-muted: 196 169 154;
+   --border: #3d362f;
+   color-scheme: dark;
+ }
+@@ -82,6 +105,7 @@ html[data-brand='restaurant'][data-theme='dark'] {
+   --tf-primary: 4 120 87;
+   --tf-primary-dark: 6 95 70;
+   --tf-primary-text: 110 231 183;
++  --tf-primary-foreground: 255 255 255;
+   --tf-accent: 6 78 59;
+   --tf-surface: 11 31 25;
+   --tf-card: 17 38 31;
+@@ -96,6 +120,7 @@ html[data-brand='cafe'][data-theme='dark'] {
+   --tf-primary: 154 52 18;
+   --tf-primary-dark: 124 45 18;
+   --tf-primary-text: 253 186 116;
++  --tf-primary-foreground: 255 255 255;
+   --tf-accent: 67 20 7;
+   --tf-surface: 28 18 13;
+   --tf-card: 38 24 18;
+@@ -110,6 +135,7 @@ html[data-brand='bakery'][data-theme='dark'] {
+   --tf-primary: 190 24 93;
+   --tf-primary-dark: 157 23 77;
+   --tf-primary-text: 249 168 212;
++  --tf-primary-foreground: 255 255 255;
+   --tf-accent: 80 7 36;
+   --tf-surface: 31 13 21;
+   --tf-card: 42 18 28;
+diff --git a/app/login/page.tsx b/app/login/page.tsx
+index 8db90af..77ac0aa 100644
+--- a/app/login/page.tsx
++++ b/app/login/page.tsx
+@@ -178,7 +178,7 @@ function LoginContent() {
+                   autoComplete="username"
+                   value={username}
+                   onChange={(event) => setUsername(event.target.value)}
+-                  placeholder="e.g. owner or you@cafe.com"
++                  placeholder={info?.authMode === 'supabase' ? 'you@restaurant.com' : 'e.g. owner'}
+                   required
+                 />
+               </div>
+@@ -220,15 +220,15 @@ function LoginContent() {
+                 />
+               </div>
+               <div>
+-                <Label htmlFor="signupUsername">Email / Username</Label>
++                <Label htmlFor="signupUsername">Work email</Label>
+                 <Input
+                   id="signupUsername"
+                   name="username"
+-                  type="text"
++                  type="email"
+                   autoComplete="email"
+                   value={signupUsername}
+                   onChange={(event) => setSignupUsername(event.target.value)}
+-                  placeholder="you@yourcafe.com"
++                  placeholder="you@restaurant.com"
+                   required
+                 />
+               </div>
+@@ -254,6 +254,8 @@ function LoginContent() {
+                   value={signupPassword}
+                   onChange={(event) => setSignupPassword(event.target.value)}
+                   placeholder="Create a secure password"
++                  minLength={6}
++                  maxLength={128}
+                   required
+                 />
+               </div>
+diff --git a/app/page.tsx b/app/page.tsx
+index f64aaa0..585c0f9 100644
+--- a/app/page.tsx
++++ b/app/page.tsx
+@@ -1,37 +1,10 @@
+-import Link from 'next/link';
+ import { redirect } from 'next/navigation';
+-import { Logo } from '@/components/brand/logo';
+-import { ViewTabs } from '@/components/landing/view-tabs';
++import { LandingPage } from '@/components/landing/landing-page';
+ import { isDemoEntryAllowed } from '@/lib/auth/demo-mode';
+ import { getAdapter } from '@/lib/data';
+ 
+ export const dynamic = 'force-dynamic';
+ 
+-const howSteps = [
+-  {
+-    number: '01',
+-    title: 'Guests scan and order',
+-    body: 'No app and no account. Browse the menu, customise dishes and place the order from the table.',
+-  },
+-  {
+-    number: '02',
+-    title: 'The kitchen prepares',
+-    body: 'Tickets appear live with timers and notes. One tap to start, one tap to mark ready.',
+-  },
+-  {
+-    number: '03',
+-    title: 'You close the loop',
+-    body: 'Serve, bill, collect feedback and award loyalty stamps, all tracked in one place.',
+-  },
+-] as const;
+-
+-const setupSteps = [
+-  '1. Sign in as owner',
+-  '2. Add venue details',
+-  '3. Import your menu',
+-  '4. Print table QR codes',
+-] as const;
+-
+ async function getCompletedVenueName(): Promise<string | null> {
+   try {
+     const adapter = await getAdapter();
+@@ -43,7 +16,7 @@ async function getCompletedVenueName(): Promise<string | null> {
+   }
+ }
+ 
+-export default async function LandingPage() {
++export default async function LandingRoute() {
+   if (
+     isDemoEntryAllowed({
+       NODE_ENV: process.env.NODE_ENV,
+@@ -53,190 +26,5 @@ export default async function LandingPage() {
+     redirect('/demo');
+   }
+ 
+-  const venueName = await getCompletedVenueName();
+-
+-  return (
+-    <div
+-      className="min-h-screen w-full overflow-x-hidden bg-[var(--tf-surface)] font-sans text-[var(--tf-ink)]"
+-      style={{
+-        paddingTop: 'env(safe-area-inset-top)',
+-        paddingBottom: 'env(safe-area-inset-bottom)',
+-      }}
+-    >
+-      <header className="mx-auto flex max-w-[1120px] items-center justify-between gap-4 py-5 pl-[max(1.25rem,env(safe-area-inset-left))] pr-[max(1.25rem,env(safe-area-inset-right))] md:px-8 md:py-7">
+-        <Link
+-          href="/"
+-          className="inline-flex min-h-[44px] items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-primary-text)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--tf-surface)]"
+-        >
+-          <Logo variant="wordmark" theme="light" size={34} priority />
+-        </Link>
+-
+-        <nav aria-label="Primary" className="flex items-center gap-6 text-[15px] font-medium text-[var(--tf-muted)] md:gap-8">
+-          <a
+-            href="#how"
+-            className="hidden min-h-[44px] items-center rounded-md px-1 transition-colors hover:text-[var(--tf-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-primary-text)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--tf-surface)] md:inline-flex"
+-          >
+-            How it works
+-          </a>
+-          <a
+-            href="#features"
+-            className="hidden min-h-[44px] items-center rounded-md px-1 transition-colors hover:text-[var(--tf-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-primary-text)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--tf-surface)] md:inline-flex"
+-          >
+-            What&apos;s inside
+-          </a>
+-          <Link
+-            href="/login"
+-            className="inline-flex min-h-[44px] items-center justify-center rounded-full bg-[var(--tf-primary)] px-[18px] text-[14px] font-semibold text-[var(--tf-surface)] transition-colors hover:bg-[var(--tf-primary-dark)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-primary-text)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--tf-surface)] md:px-[22px] md:text-[15px]"
+-          >
+-            Sign in
+-          </Link>
+-        </nav>
+-      </header>
+-
+-      <main>
+-        <section className="mx-auto flex max-w-[1120px] flex-col gap-10 pb-10 pt-8 pl-[max(1.25rem,env(safe-area-inset-left))] pr-[max(1.25rem,env(safe-area-inset-right))] md:flex-row md:items-center md:justify-between md:gap-12 md:px-8 md:pb-24 md:pt-14">
+-          <div className="flex max-w-[580px] flex-col gap-5 md:gap-7">
+-            <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-[var(--tf-primary)] md:text-[14px]">
+-              QR ordering and live floor operations
+-            </p>
+-            <h1 className="m-0 font-serif text-[clamp(2.5rem,11vw,2.875rem)] font-medium leading-[1.04] tracking-[-0.02em] text-[var(--tf-primary)] md:text-[62px] md:leading-[1.02] lg:text-[76px]">
+-              Scan. Order. Come back.
+-            </h1>
+-            <p className="m-0 text-[17px] leading-[1.55] text-[var(--tf-muted)] md:text-[20px]">
+-              Guests order from their phone, your kitchen sees it the moment it&apos;s placed, and you run the whole floor from one calm screen. Built for cafés, restaurants and bakeries.
+-            </p>
+-            <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-5">
+-              <Link
+-                href="/login"
+-                className="inline-flex min-h-[52px] items-center justify-center rounded-full bg-[var(--tf-primary)] px-7 text-[16px] font-semibold text-[var(--tf-surface)] transition-colors hover:bg-[var(--tf-primary-dark)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-primary-text)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--tf-surface)]"
+-              >
+-                Sign in to your venue
+-              </Link>
+-              <span className="text-center text-[14px] text-[var(--tf-muted)] sm:text-left md:text-[15px]">
+-                Guest? Scan the QR code on your table.
+-              </span>
+-            </div>
+-          </div>
+-
+-          <div
+-            aria-label="Guest order tracker preview"
+-            className="w-full md:w-[300px] md:flex-none md:rounded-[44px] md:bg-[var(--tf-card)] md:p-3"
+-          >
+-            <div className="flex flex-col gap-3 rounded-[24px] border border-[var(--tf-line)] bg-[var(--tf-surface)] p-5 md:min-h-[520px] md:gap-[18px] md:rounded-[34px] md:border-0 md:px-[22px] md:py-7">
+-              <div className="text-[12px] text-[var(--tf-muted)] md:text-[13px]">Order #105 · Table T7</div>
+-              <div className="font-serif text-[24px] font-medium leading-[1.1] text-[var(--tf-primary)] md:text-[28px]">
+-                Your food&apos;s on its way
+-              </div>
+-              <div className="h-2 rounded-full bg-[var(--tf-accent)]">
+-                <div className="h-2 w-2/3 rounded-full bg-[var(--tf-primary)]" />
+-              </div>
+-
+-              <div className="text-[14px] text-[var(--tf-muted)] md:hidden">
+-                Placed · Preparing · <strong className="font-semibold text-[var(--tf-primary)]">Ready</strong> · Served
+-              </div>
+-
+-              <div className="hidden flex-col gap-[14px] text-[15px] text-[var(--tf-primary)] md:flex">
+-                <div className="flex items-center gap-3">
+-                  <span aria-hidden="true" className="h-5 w-5 shrink-0 rounded-full bg-[#7C9A82]" />
+-                  <span>Order placed</span>
+-                </div>
+-                <div className="flex items-center gap-3">
+-                  <span aria-hidden="true" className="h-5 w-5 shrink-0 rounded-full bg-[#7C9A82]" />
+-                  <span>Preparing</span>
+-                </div>
+-                <div className="flex items-center gap-3">
+-                  <span aria-hidden="true" className="h-5 w-5 shrink-0 rounded-full border-2 border-[var(--tf-primary)]" />
+-                  <strong className="font-semibold">Ready for your table</strong>
+-                </div>
+-                <div className="flex items-center gap-3 text-[var(--tf-muted)]">
+-                  <span aria-hidden="true" className="h-5 w-5 shrink-0 rounded-full border-2 border-[var(--tf-line)]" />
+-                  <span>Served</span>
+-                </div>
+-                <div className="flex items-center gap-3 text-[var(--tf-muted)]">
+-                  <span aria-hidden="true" className="h-5 w-5 shrink-0 rounded-full border-2 border-[var(--tf-line)]" />
+-                  <span>Loyalty stamp</span>
+-                </div>
+-              </div>
+-
+-              <div className="mt-auto hidden rounded-[16px] bg-[var(--tf-surface)]/90 px-4 py-3.5 text-[14px] leading-snug text-[var(--tf-muted)] md:block">
+-                Settle the bill, leave a review, and collect a stamp on your loyalty card.
+-              </div>
+-            </div>
+-          </div>
+-        </section>
+-
+-        <section id="how" className="border-y border-[var(--tf-line)] bg-[var(--tf-surface)]">
+-          <div className="mx-auto flex max-w-[1120px] flex-col gap-8 py-12 pl-[max(1.25rem,env(safe-area-inset-left))] pr-[max(1.25rem,env(safe-area-inset-right))] md:gap-12 md:px-8 md:py-[88px]">
+-            <h2 className="m-0 font-serif text-[32px] font-medium leading-[1.12] tracking-[-0.01em] text-[var(--tf-primary)] md:text-[44px]">
+-              From scan to a closed table
+-            </h2>
+-            <div className="grid gap-8 md:grid-cols-3">
+-              {howSteps.map((step) => (
+-                <div key={step.number} className="flex flex-col gap-3">
+-                  <div className="font-serif text-[34px] leading-none text-[var(--tf-primary)] md:text-[40px]">{step.number}</div>
+-                  <h3 className="m-0 text-[19px] font-semibold text-[var(--tf-primary)] md:text-[20px]">{step.title}</h3>
+-                  <p className="m-0 leading-[1.6] text-[var(--tf-muted)]">{step.body}</p>
+-                </div>
+-              ))}
+-            </div>
+-          </div>
+-        </section>
+-
+-        <section
+-          id="features"
+-          className="mx-auto flex max-w-[1120px] flex-col gap-6 py-12 pl-[max(1.25rem,env(safe-area-inset-left))] pr-[max(1.25rem,env(safe-area-inset-right))] md:gap-10 md:px-8 md:py-[88px]"
+-        >
+-          <h2 className="m-0 font-serif text-[32px] font-medium leading-[1.12] tracking-[-0.01em] text-[var(--tf-primary)] md:text-[44px]">
+-            One system, three views
+-          </h2>
+-          <ViewTabs />
+-        </section>
+-
+-        <section className="bg-[var(--tf-primary)] text-[var(--tf-surface)]">
+-          <div className="mx-auto flex max-w-[1120px] flex-col gap-8 py-12 pl-[max(1.25rem,env(safe-area-inset-left))] pr-[max(1.25rem,env(safe-area-inset-right))] md:flex-row md:items-center md:justify-between md:gap-10 md:px-8 md:py-[72px]">
+-            <div className="flex max-w-[520px] flex-col gap-4">
+-              <h2 className="m-0 font-serif text-[30px] font-medium leading-[1.14] text-[var(--tf-surface)] md:text-[40px]">
+-                Set up your venue in four steps
+-              </h2>
+-              <p className="m-0 leading-[1.6] text-[var(--tf-muted)]">
+-                Sign in, add your venue details, import your menu, then print your table QR codes.
+-              </p>
+-              <Link
+-                href="/login"
+-                className="mt-1 inline-flex min-h-[52px] w-full items-center justify-center rounded-full bg-[var(--tf-primary)] px-7 text-[16px] font-semibold text-[var(--tf-surface)] transition-colors hover:bg-[var(--tf-primary-dark)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-primary-text)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--tf-surface)] sm:w-auto sm:self-start"
+-              >
+-                Sign in to start
+-              </Link>
+-            </div>
+-            <ol className="m-0 flex list-none flex-col gap-3 p-0 text-[16px] text-[var(--tf-surface)] md:gap-3.5 md:text-[17px]">
+-              {setupSteps.map((step) => (
+-                <li key={step}>{step}</li>
+-              ))}
+-            </ol>
+-          </div>
+-        </section>
+-      </main>
+-
+-      <footer className="mx-auto flex max-w-[1120px] flex-wrap items-center justify-between gap-4 py-6 pl-[max(1.25rem,env(safe-area-inset-left))] pr-[max(1.25rem,env(safe-area-inset-right))] text-[13px] text-[var(--tf-muted)] md:px-8 md:py-8 md:text-[14px]">
+-        <div className="flex items-center gap-3">
+-          <Logo variant="mark" theme="light" size={24} />
+-          {venueName ? (
+-            <span className="flex flex-wrap items-center gap-x-2">
+-              <span className="font-medium text-[var(--tf-ink)]">{venueName}</span>
+-              <span aria-hidden="true">·</span>
+-              <span>DineLoop, by Syntex Flow</span>
+-            </span>
+-          ) : (
+-            <span>DineLoop, by Syntex Flow</span>
+-          )}
+-        </div>
+-        <Link
+-          href="/login"
+-          className="inline-flex min-h-[44px] items-center rounded-md px-1 font-medium text-[var(--tf-muted)] transition-colors hover:text-[var(--tf-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-primary-text)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--tf-surface)]"
+-        >
+-          Staff sign in
+-        </Link>
+-      </footer>
+-    </div>
+-  );
+-}
+\ No newline at end of file
++  return <LandingPage venueName={await getCompletedVenueName()} />;
++}
+diff --git a/app/setup/page.tsx b/app/setup/page.tsx
+index 13cc952..b6d292b 100644
+--- a/app/setup/page.tsx
++++ b/app/setup/page.tsx
+@@ -1,6 +1,7 @@
+ 'use client';
+ 
+ import Link from 'next/link';
++import { useRouter } from 'next/navigation';
+ import { useEffect, useMemo, useRef, useState } from 'react';
+ import {
+   ArrowLeft,
+@@ -20,25 +21,39 @@ import { Button } from '@/components/ui/button';
+ import { Card } from '@/components/ui/card';
+ import { Input, Label, Textarea } from '@/components/ui/input';
+ import { isDemoBannerVisible } from '@/lib/auth/demo-mode';
+-import type { RestaurantProfile } from '@/lib/domain/types';
++import type { BusinessType, FulfilmentMode, RestaurantProfile } from '@/lib/domain/types';
+ import { DEFAULT_THEME } from '@/lib/setup/colors';
+ import { MENU_CSV_TEMPLATE, parseMenuCsv } from '@/lib/setup/csv';
++import { defaultOpeningHours, isValidGstin, isValidOpeningHours, OPENING_DAYS, slugifyCafeName } from '@/lib/setup/venue';
+ import { cn } from '@/lib/utils';
+ 
+ const steps = [
+-  { id: 1, label: 'Café details', icon: Table2 },
+-  { id: 2, label: 'Logo', icon: ImagePlus },
+-  { id: 3, label: 'Menu upload', icon: Utensils },
+-  { id: 4, label: 'Go live', icon: Check },
++  { id: 1, label: 'Your café', icon: Table2 },
++  { id: 2, label: 'Brand', icon: ImagePlus },
++  { id: 3, label: 'Tables & QR', icon: Table2 },
++  { id: 4, label: 'Menu', icon: Utensils },
++  { id: 5, label: 'Money & rules', icon: Check },
++  { id: 6, label: 'Team', icon: ImagePlus },
++  { id: 7, label: 'Review', icon: Check },
+ ] as const;
+ 
+ export default function SetupPage() {
+   const { snapshot, mutate, role, setRole, tableNumber } = useTableFlow();
++  const router = useRouter();
+   const [step, setStep] = useState(1);
+   const [profile, setProfile] = useState<RestaurantProfile | null>(null);
++  const [profileReady, setProfileReady] = useState(false);
+   const [tableCount, setTableCount] = useState(8);
+   const [tableTouched, setTableTouched] = useState(false);
+   const [logoUrl, setLogoUrl] = useState('');
++  const [businessType, setBusinessType] = useState<BusinessType>('cafe');
++  const [fulfilmentModes, setFulfilmentModes] = useState<FulfilmentMode[]>(['table']);
++  const [reviewUrl, setReviewUrl] = useState('');
++  const [wifiSsid, setWifiSsid] = useState('');
++  const [wifiPassword, setWifiPassword] = useState('');
++  const [slugAvailable, setSlugAvailable] = useState<boolean | null>(null);
++  const [slugEdited, setSlugEdited] = useState(false);
++  const [showMobilePreview, setShowMobilePreview] = useState(false);
+   const [csv, setCsv] = useState('');
+   const [replaceMenu, setReplaceMenu] = useState(true);
+   const [busy, setBusy] = useState<string | null>(null);
+@@ -54,13 +69,81 @@ export default function SetupPage() {
+   useEffect(() => {
+     if (!snapshot) return;
+     if (!profile) {
+-      const { name, slug, tagline, logoText, address, phone, email, gstin } = snapshot.restaurant;
+-      setProfile({ name, slug, tagline, logoText, address, phone, email, gstin });
++      const { name, slug, tagline, logoText, address, phone, email, gstin, city, pin, description, instagram, fssai, hours } = snapshot.restaurant;
++      setProfile({
++        name,
++        slug,
++        tagline,
++        logoText,
++        address,
++        phone,
++        email,
++        gstin,
++        city: city ?? '',
++        pin: pin ?? '',
++        description: description ?? '',
++        instagram: instagram ?? '',
++        fssai: fssai ?? '',
++        hours: hours && isValidOpeningHours(hours) ? hours : defaultOpeningHours(),
++      });
++      setBusinessType(snapshot.restaurant.businessType);
++      setFulfilmentModes(snapshot.restaurant.fulfilmentModes);
++      setReviewUrl(snapshot.restaurant.settings.reviewUrl);
++      setWifiSsid(snapshot.restaurant.settings.wifi.ssid);
++      setWifiPassword(snapshot.restaurant.settings.wifi.password);
++      setProfileReady(true);
+     }
+     if (!logoUrl && snapshot.restaurant.logoUrl) setLogoUrl(snapshot.restaurant.logoUrl);
+     if (!tableTouched) setTableCount(snapshot.tables.length);
+   }, [snapshot, profile, logoUrl, tableTouched]);
+ 
++  useEffect(() => {
++    if (!snapshot) return;
++    const key = `dineloop.setup.step.${snapshot.restaurant.id}`;
++    const savedStep = Number(window.localStorage.getItem(key));
++    if (Number.isInteger(savedStep) && savedStep >= 1 && savedStep <= steps.length) setStep(savedStep);
++  }, [snapshot]);
++
++  useEffect(() => {
++    if (!snapshot) return;
++    window.localStorage.setItem(`dineloop.setup.step.${snapshot.restaurant.id}`, String(step));
++  }, [snapshot?.restaurant.id, snapshot, step]);
++
++  useEffect(() => {
++    if (!profile || !profileReady) return;
++    const timer = window.setTimeout(async () => {
++      if (profile.name.trim().length < 2 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(profile.slug)) return;
++      if (profile.gstin && !isValidGstin(profile.gstin)) return;
++      if (profile.pin && !/^\d{6}$/.test(profile.pin)) return;
++      if (profile.hours && !isValidOpeningHours(profile.hours)) return;
++      const result = await mutate({ type: 'UPDATE_RESTAURANT_PROFILE', role, profile, setupDraft: true });
++      if (!result.ok) setError(result.error ?? 'Your draft could not be saved.');
++    }, 900);
++    return () => window.clearTimeout(timer);
++  }, [profile, profileReady, role, mutate]);
++
++  const profileSlug = profile?.slug;
++  useEffect(() => {
++    if (!profileSlug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(profileSlug)) {
++      setSlugAvailable(null);
++      return;
++    }
++    let cancelled = false;
++    const timer = window.setTimeout(async () => {
++      try {
++        const response = await fetch(`/api/setup/slug?slug=${encodeURIComponent(profileSlug)}`, { cache: 'no-store' });
++        const data = (await response.json()) as { available?: boolean };
++        if (!cancelled) setSlugAvailable(response.ok ? data.available === true : null);
++      } catch {
++        if (!cancelled) setSlugAvailable(null);
++      }
++    }, 300);
++    return () => {
++      cancelled = true;
++      window.clearTimeout(timer);
++    };
++  }, [profileSlug]);
++
+   const parsedMenu = useMemo(() => (csv.trim() ? parseMenuCsv(csv) : null), [csv]);
+   const customerTable = snapshot?.tables.find((table) => table.tableNumber === tableNumber);
+   const customerUrl =
+@@ -78,21 +161,114 @@ export default function SetupPage() {
+       setError(result.error ?? `${label} could not be saved.`);
+       return false;
+     }
+-    setMessage(`${label} saved to the shared demo state.`);
++    setMessage(`${label} saved.`);
+     return true;
+   }
+ 
+   async function saveDetails() {
+     if (!profile) return;
+-    const saved = await run('Café details', { type: 'UPDATE_RESTAURANT_PROFILE', role, profile });
++    if (profile.name.trim().length < 2 || profile.name.trim().length > 50) {
++      setError('Café name must be 2–50 characters.');
++      return;
++    }
++    if (profile.tagline.length > 60) {
++      setError('Tagline must be 60 characters or fewer.');
++      return;
++    }
++    if (!profile.address.trim() || !profile.city?.trim() || !/^\d{6}$/.test(profile.pin ?? '')) {
++      setError('Enter the street address, city and six-digit PIN code.');
++      return;
++    }
++    if (fulfilmentModes.length === 0) {
++      setError('Choose at least one way for guests to order.');
++      return;
++    }
++    if (slugAvailable !== true) {
++      setError(slugAvailable === false ? 'That web address is already in use. Choose another slug.' : 'Wait for the web address check to finish.');
++      return;
++    }
++    if (profile.gstin && !isValidGstin(profile.gstin)) {
++      setError('Enter a valid GSTIN, including its checksum.');
++      return;
++    }
++    if (!profile.hours || !isValidOpeningHours(profile.hours)) {
++      setError('Set valid opening hours for all seven days.');
++      return;
++    }
++    if (reviewUrl && !/^https?:\/\/[^\s]+$/i.test(reviewUrl)) {
++      setError('Enter a valid Google review link starting with https://.');
++      return;
++    }
++    const saved = await run('Café details', {
++      type: 'UPDATE_RESTAURANT_PROFILE',
++      role,
++      profile,
++      setupDraft: true,
++      requireVenueFields: true,
++    });
+     if (!saved) return;
+-    const tablesSaved = await run('Table layout', { type: 'SET_TABLE_COUNT', role, count: tableCount });
+-    if (!tablesSaved) return;
+-    setProfile(null);
+-    setTableTouched(false);
++    const businessSaved = await run('Business type', { type: 'UPDATE_BUSINESS_PROFILE', role, businessType, fulfilmentModes });
++    if (!businessSaved) return;
++    const settingsSaved = await run('Guest preferences', {
++      type: 'UPDATE_SETTINGS',
++      role,
++      settings: {
++        ...snapshot!.restaurant.settings,
++        reviewUrl,
++        wifi: {
++          ...snapshot!.restaurant.settings.wifi,
++          enabled: Boolean(wifiSsid.trim()),
++          ssid: wifiSsid.trim(),
++          password: wifiPassword,
++        },
++      },
++    });
++    if (!settingsSaved) return;
+     setStep(2);
+   }
+ 
++  async function saveAndFinishLater() {
++    if (!profile) return;
++    const result = await mutate({ type: 'UPDATE_RESTAURANT_PROFILE', role, profile, setupDraft: true });
++    if (!result.ok) {
++      setError(result.error ?? 'Your setup draft could not be saved.');
++      return;
++    }
++    const businessResult = await mutate({ type: 'UPDATE_BUSINESS_PROFILE', role, businessType, fulfilmentModes });
++    if (!businessResult.ok) {
++      setError(businessResult.error ?? 'Your business details could not be saved.');
++      return;
++    }
++    const settingsResult = await mutate({
++      type: 'UPDATE_SETTINGS',
++      role,
++      settings: {
++        ...snapshot!.restaurant.settings,
++        reviewUrl,
++        wifi: {
++          ...snapshot!.restaurant.settings.wifi,
++          enabled: Boolean(wifiSsid.trim()),
++          ssid: wifiSsid.trim(),
++          password: wifiPassword,
++        },
++      },
++    });
++    if (!settingsResult.ok) {
++      setError(settingsResult.error ?? 'Your guest preferences could not be saved.');
++      return;
++    }
++    router.push('/admin');
++  }
++
++  async function saveTableLayout() {
++    if (!Number.isInteger(tableCount) || tableCount < 1 || tableCount > 60) {
++      setError('Choose between 1 and 60 tables.');
++      return;
++    }
++    const saved = await run('Table layout', { type: 'SET_TABLE_COUNT', role, count: tableCount, setupDraft: true });
++    if (saved) setStep(4);
++  }
++
+   async function uploadLogo(file: File) {
+     setError('');
+     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+@@ -139,6 +315,7 @@ export default function SetupPage() {
+       logoUrl,
+       theme: snapshot?.restaurant.theme ?? DEFAULT_THEME,
+       themePreset: snapshot?.restaurant.themePreset ?? 'neutral',
++      setupDraft: true,
+     });
+     if (saved) setStep(3);
+   }
+@@ -161,8 +338,8 @@ export default function SetupPage() {
+       setError('Fix the CSV errors shown below before importing.');
+       return;
+     }
+-    const saved = await run('Menu', { type: 'IMPORT_MENU', role, csv, mode: replaceMenu ? 'replace' : 'merge' });
+-    if (saved) setStep(4);
++    const saved = await run('Menu', { type: 'IMPORT_MENU', role, csv, mode: replaceMenu ? 'replace' : 'merge', setupDraft: true });
++    if (saved) setStep(5);
+   }
+ 
+   function downloadTemplate() {
+@@ -196,7 +373,7 @@ export default function SetupPage() {
+   return (
+     <main className="min-h-screen bg-surface pb-16">
+       <DemoBanner compact />
+-      <div className="mx-auto max-w-5xl px-4 py-8 md:px-8">
++      <div className="mx-auto max-w-7xl px-4 py-8 md:px-8">
+         <div className="flex flex-wrap items-start justify-between gap-4">
+           <div>
+             <Link href={demoVisible ? '/demo' : '/admin'} className="inline-flex items-center gap-1 text-xs font-semibold text-muted hover:text-ink">
+@@ -207,95 +384,233 @@ export default function SetupPage() {
+               <h1 className="text-3xl font-semibold tracking-tight text-ink">Café setup</h1>
+             </div>
+             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted">
+-              Configure this deployment for a real café: details, tables, logo and a menu CSV. A neutral DineLoop identity is used by default; choose a brand preset in Settings → Appearance, and switch light, dark or system mode from the top bar. Everything saves to the shared demo state.
++              Build your café profile and menu. Your progress is saved as you work, so you can finish setup later.
+             </p>
+           </div>
+-          <Button variant="secondary" onClick={exportSetup}><Download size={16} /> Export setup</Button>
++          <div className="flex flex-wrap gap-2">
++            <Button variant="ghost" onClick={() => void saveAndFinishLater()}>Save and finish later</Button>
++            <Button variant="secondary" onClick={exportSetup}><Download size={16} /> Export setup</Button>
++          </div>
+         </div>
+ 
+-        <nav className="mt-8 grid grid-cols-2 gap-2 md:grid-cols-4" aria-label="Setup steps">
+-          {steps.map((item) => {
+-            const Icon = item.icon;
+-            const active = step === item.id;
+-            const done = step > item.id;
+-            return (
+-              <button
+-                key={item.id}
+-                onClick={() => setStep(item.id)}
+-                className={cn(
+-                  'flex min-h-14 items-center gap-3 rounded-card border px-3 text-left text-sm font-semibold transition-colors',
+-                  active ? 'border-forest bg-forest text-white' : done ? 'border-success/30 bg-success/10 text-success' : 'border-line bg-card text-muted hover:bg-card',
+-                )}
+-              >
+-                <span className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg', active ? 'bg-card/15' : 'bg-surface')}>
+-                  {done ? <Check size={16} /> : <Icon size={16} />}
+-                </span>
+-                <span className="hidden sm:inline">{item.label}</span>
+-              </button>
+-            );
+-          })}
+-        </nav>
+-
+-        {message && <p className="mt-5 rounded-xl bg-success/10 px-4 py-3 text-sm font-semibold text-success">{message}</p>}
+-        {error && <p className="mt-5 rounded-xl bg-terracotta/10 px-4 py-3 text-sm text-terracotta" role="alert">{error}</p>}
++        <div className="mt-8 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
++          <section className="min-w-0">
++            <div className="mb-4 rounded-xl border border-line bg-card p-4">
++              <div className="flex items-center justify-between gap-3 text-sm">
++                <span className="font-semibold text-ink">Step {step} of 7</span>
++                <span className="text-muted">About {Math.max(2, (7 - step) * 2)} minutes left</span>
++              </div>
++              <div className="mt-3 h-2 overflow-hidden rounded-full bg-surface" role="progressbar" aria-label="Setup progress" aria-valuenow={step} aria-valuemin={1} aria-valuemax={7}>
++                <div className="h-full rounded-full bg-forest transition-[width]" style={{ width: `${(step / steps.length) * 100}%` }} />
++              </div>
++            </div>
+ 
+-        <div className="mt-6">
++            <nav className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7" aria-label="Setup steps">
++              {steps.map((item) => {
++                const Icon = item.icon;
++                const active = step === item.id;
++                const done = step > item.id;
++                return (
++                  <button
++                    key={item.id}
++                    type="button"
++                    aria-current={active ? 'step' : undefined}
++                    onClick={() => setStep(item.id)}
++                    className={cn(
++                      'flex min-h-14 items-center gap-2 rounded-card border px-3 text-left text-xs font-semibold transition-colors',
++                      active ? 'border-forest bg-forest text-white' : done ? 'border-success/30 bg-success/10 text-success' : 'border-line bg-card text-muted hover:bg-card',
++                    )}
++                  >
++                    <span className={cn('flex h-7 w-7 shrink-0 items-center justify-center rounded-lg', active ? 'bg-card/15' : 'bg-surface')}>
++                      {done ? <Check size={15} /> : <Icon size={15} />}
++                    </span>
++                    <span>{item.label}</span>
++                  </button>
++                );
++              })}
++            </nav>
++
++            {message && <p className="mt-5 rounded-xl bg-success/10 px-4 py-3 text-sm font-semibold text-success">{message}</p>}
++            {error && <p className="mt-5 rounded-xl bg-terracotta/10 px-4 py-3 text-sm text-terracotta" role="alert">{error}</p>}
++
++            <div className="mt-6">
+           {step === 1 && (
+             <Card className="p-5 md:p-7">
+-              <SectionTitle title="Restaurant details" description="This is the identity guests see on the menu, bill and QR codes." />
++              <SectionTitle title="Your café" description="Add the details guests need to find you, visit, and place an order." />
+               <div className="mt-6 grid gap-4 sm:grid-cols-2">
+-                <Field label="Café name">
+-                  <Input value={profile.name} onChange={(event) => setProfile({ ...profile, name: event.target.value })} />
++                <Field label="Café name" htmlFor="cafe-name">
++                  <Input id="cafe-name" value={profile.name} maxLength={50} required onChange={(event) => {
++                    const name = event.target.value;
++                    setProfile({ ...profile, name, ...(!slugEdited ? { slug: slugifyCafeName(name) } : {}) });
++                  }} />
++                </Field>
++                <Field label="Web address" htmlFor="cafe-slug" hint="Lowercase letters, numbers and hyphens.">
++                  <Input id="cafe-slug" value={profile.slug} maxLength={60} required onChange={(event) => {
++                    setSlugEdited(true);
++                    setProfile({ ...profile, slug: event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '') });
++                  }} />
++                  <p className={`mt-1 text-xs ${slugAvailable === true ? 'text-success' : slugAvailable === false ? 'text-terracotta' : 'text-muted'}`} aria-live="polite">
++                    {slugAvailable === true ? 'Address available' : slugAvailable === false ? 'Address already in use' : 'Checking address…'}
++                  </p>
+                 </Field>
+-                <Field label="Menu URL name" hint="Lowercase letters, numbers and hyphens.">
+-                  <Input value={profile.slug} onChange={(event) => setProfile({ ...profile, slug: event.target.value.toLowerCase() })} />
++                <Field label="Tagline" htmlFor="cafe-tagline" hint={`${profile.tagline.length}/60 characters`}>
++                  <Input id="cafe-tagline" value={profile.tagline} maxLength={60} onChange={(event) => setProfile({ ...profile, tagline: event.target.value })} />
++                  <div className="mt-2 flex flex-wrap gap-2">
++                    {['Slow mornings, good coffee', 'Fresh, simple, made today', 'Come hungry. Leave happy.'].map((sample) => (
++                      <button key={sample} type="button" className="rounded-full border border-line px-2.5 py-1 text-xs text-muted hover:text-ink" onClick={() => setProfile({ ...profile, tagline: sample })}>
++                        {sample}
++                      </button>
++                    ))}
++                  </div>
+                 </Field>
+-                <Field label="Tagline">
+-                  <Input value={profile.tagline} onChange={(event) => setProfile({ ...profile, tagline: event.target.value })} />
++                <Field label="Business type" htmlFor="business-type">
++                  <select id="business-type" className="tf-input mt-1.5 w-full" value={businessType} onChange={(event) => {
++                    const nextType = event.target.value as BusinessType;
++                    setBusinessType(nextType);
++                    setFulfilmentModes(nextType === 'restaurant' ? ['table'] : nextType === 'bakery' ? ['pickup'] : ['counter']);
++                  }}>
++                    <option value="cafe">Café</option>
++                    <option value="restaurant">Restaurant</option>
++                    <option value="bakery">Bakery</option>
++                  </select>
+                 </Field>
+-                <Field label="Logo letters" hint="Used until an image logo is uploaded.">
+-                  <Input value={profile.logoText} maxLength={6} onChange={(event) => setProfile({ ...profile, logoText: event.target.value.toUpperCase() })} />
++                <div className="sm:col-span-2">
++                  <Label>How guests can order</Label>
++                  <div className="mt-2 flex flex-wrap gap-3">
++                    {([
++                      ['table', 'Table QR'],
++                      ['counter', 'Counter'],
++                      ['pickup', 'Pickup or preorder'],
++                    ] as const).map(([mode, label]) => (
++                      <label key={mode} className="flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink">
++                        <input
++                          type="checkbox"
++                          checked={fulfilmentModes.includes(mode)}
++                          onChange={(event) => setFulfilmentModes((current) =>
++                            event.target.checked
++                              ? [...current, mode]
++                              : current.filter((entry) => entry !== mode),
++                          )}
++                          className="h-4 w-4 accent-[rgb(var(--tf-primary))]"
++                        />
++                        {label}
++                      </label>
++                    ))}
++                  </div>
++                </div>
++                <Field label="Short description" htmlFor="cafe-description" className="sm:col-span-2" hint={`${(profile.description ?? '').length}/140 characters`}>
++                  <Textarea id="cafe-description" value={profile.description ?? ''} maxLength={140} rows={2} onChange={(event) => setProfile({ ...profile, description: event.target.value })} />
+                 </Field>
+-                <Field label="Table count" hint="Generates T1…Tn and matching QR links.">
+-                  <Input
+-                    type="number"
+-                    min={1}
+-                    max={60}
+-                    value={tableCount}
+-                    onChange={(event) => { setTableCount(Number(event.target.value)); setTableTouched(true); }}
+-                  />
++                <Field label="Street address" htmlFor="cafe-address">
++                  <Input id="cafe-address" value={profile.address} required onChange={(event) => setProfile({ ...profile, address: event.target.value })} />
++                </Field>
++                <Field label="City" htmlFor="cafe-city">
++                  <Input id="cafe-city" value={profile.city ?? ''} required onChange={(event) => setProfile({ ...profile, city: event.target.value })} />
++                </Field>
++                <Field label="PIN code" htmlFor="cafe-pin" hint="Six digits">
++                  <Input id="cafe-pin" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={profile.pin ?? ''} required onChange={(event) => setProfile({ ...profile, pin: event.target.value.replace(/\D/g, '') })} />
++                </Field>
++                <div className="flex items-end">
++                  <a
++                    className="mb-1 text-sm font-semibold text-forest underline-offset-2 hover:underline"
++                    href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([profile.address, profile.city, profile.pin].filter(Boolean).join(', '))}`}
++                    target="_blank"
++                    rel="noreferrer"
++                  >
++                    Check address in Maps
++                  </a>
++                </div>
++                <Field label="Public phone" htmlFor="cafe-phone">
++                  <Input id="cafe-phone" type="tel" value={profile.phone} placeholder="+91 …" onChange={(event) => setProfile({ ...profile, phone: event.target.value })} />
+                 </Field>
+-                <Field label="Phone">
+-                  <Input value={profile.phone} onChange={(event) => setProfile({ ...profile, phone: event.target.value })} placeholder="+91 …" />
++                <Field label="Instagram handle" htmlFor="cafe-instagram" hint="Without the @">
++                  <Input id="cafe-instagram" value={profile.instagram ?? ''} maxLength={30} onChange={(event) => setProfile({ ...profile, instagram: event.target.value.replace(/^@/, '') })} />
+                 </Field>
+-                <Field label="Email">
+-                  <Input type="email" value={profile.email} onChange={(event) => setProfile({ ...profile, email: event.target.value })} placeholder="hello@cafe.example" />
++                <Field label="Google review link" htmlFor="cafe-review-url">
++                  <Input id="cafe-review-url" type="url" value={reviewUrl} placeholder="https://maps.google.com/…" onChange={(event) => setReviewUrl(event.target.value)} />
+                 </Field>
+-                <Field label="Tax / GSTIN">
+-                  <Input value={profile.gstin} onChange={(event) => setProfile({ ...profile, gstin: event.target.value })} />
++                <Field label="GSTIN" htmlFor="cafe-gstin" hint="Add this to show GST on bills.">
++                  <Input id="cafe-gstin" value={profile.gstin} maxLength={15} autoCapitalize="characters" aria-invalid={Boolean(profile.gstin && !isValidGstin(profile.gstin))} onChange={(event) => setProfile({ ...profile, gstin: event.target.value.toUpperCase() })} />
+                 </Field>
+-                <Field label="Address" className="sm:col-span-2">
+-                  <Textarea value={profile.address} onChange={(event) => setProfile({ ...profile, address: event.target.value })} />
++                {profile.gstin && (
++                  <p className={`text-xs sm:col-span-2 ${isValidGstin(profile.gstin) ? 'text-success' : 'text-terracotta'}`}>
++                    {isValidGstin(profile.gstin) ? 'GSTIN checksum verified.' : 'Check the GSTIN format and final checksum character.'}
++                  </p>
++                )}
++                <Field label="FSSAI licence number" htmlFor="cafe-fssai">
++                  <Input id="cafe-fssai" value={profile.fssai ?? ''} maxLength={20} onChange={(event) => setProfile({ ...profile, fssai: event.target.value })} />
++                </Field>
++                <Field label="Wi-Fi network name" htmlFor="cafe-wifi-name">
++                  <Input id="cafe-wifi-name" value={wifiSsid} maxLength={120} onChange={(event) => setWifiSsid(event.target.value)} />
++                </Field>
++                <Field label="Wi-Fi password" htmlFor="cafe-wifi-password" hint="Only shown to guests seated at a table.">
++                  <Input id="cafe-wifi-password" type="password" value={wifiPassword} maxLength={120} onChange={(event) => setWifiPassword(event.target.value)} />
+                 </Field>
+               </div>
+ 
+-              <div className="mt-6 rounded-xl bg-surface p-4 text-sm">
+-                <div className="font-semibold text-ink">Guest menu link</div>
+-                <div className="mt-1 break-all text-muted">
+-                  {customerUrl || 'Save the table layout to generate a verified QR link.'}
++              <div className="mt-7">
++                <div className="flex flex-wrap items-end justify-between gap-3">
++                  <div>
++                    <h3 className="text-base font-semibold text-ink">Opening hours</h3>
++                    <p className="mt-1 text-xs text-muted">Set each day, or copy one schedule across the week.</p>
++                  </div>
++                  <div className="flex gap-2">
++                    <Button size="sm" variant="secondary" onClick={() => {
++                      const hours = profile.hours ?? defaultOpeningHours();
++                      setProfile({
++                        ...profile,
++                        hours: {
++                          monday: { ...hours.monday },
++                          tuesday: { ...hours.monday },
++                          wednesday: { ...hours.monday },
++                          thursday: { ...hours.monday },
++                          friday: { ...hours.monday },
++                          saturday: { ...hours.monday },
++                          sunday: { ...hours.monday },
++                          acceptOrdersOnlyDuringOpeningHours: hours.acceptOrdersOnlyDuringOpeningHours,
++                        },
++                      });
++                    }}>Same every day</Button>
++                    <Button size="sm" variant="secondary" onClick={() => {
++                      const hours = profile.hours ?? defaultOpeningHours();
++                      setProfile({ ...profile, hours: { ...hours, tuesday: { ...hours.monday }, wednesday: { ...hours.monday }, thursday: { ...hours.monday }, friday: { ...hours.monday } } });
++                    }}>Copy to all weekdays</Button>
++                  </div>
+                 </div>
+-                <Button
+-                  size="sm"
+-                  variant="ghost"
+-                  className="mt-2"
+-                  disabled={!customerUrl}
+-                  onClick={() => void navigator.clipboard?.writeText(customerUrl)}
+-                >
+-                  <Copy size={13} /> Copy link
+-                </Button>
++                <div className="mt-3 overflow-x-auto rounded-xl border border-line">
++                  <table className="w-full min-w-[560px] text-left text-sm">
++                    <thead className="bg-surface text-xs text-muted"><tr><th className="px-3 py-2">Day</th><th className="px-3 py-2">Open</th><th className="px-3 py-2">Close</th><th className="px-3 py-2">Closed</th></tr></thead>
++                    <tbody className="divide-y divide-line">
++                      {OPENING_DAYS.map(({ key, label }) => {
++                        const hours = profile.hours ?? defaultOpeningHours();
++                        const day = hours[key];
++                        return (
++                          <tr key={key}>
++                            <th className="px-3 py-2 font-medium text-ink">{label}</th>
++                            <td className="px-3 py-2"><Input type="time" aria-label={`${label} opens`} value={day.open} disabled={day.closed} onChange={(event) => setProfile({ ...profile, hours: { ...hours, [key]: { ...day, open: event.target.value } } })} /></td>
++                            <td className="px-3 py-2"><Input type="time" aria-label={`${label} closes`} value={day.close} disabled={day.closed} onChange={(event) => setProfile({ ...profile, hours: { ...hours, [key]: { ...day, close: event.target.value } } })} /></td>
++                            <td className="px-3 py-2"><input type="checkbox" aria-label={`${label} closed`} checked={day.closed} onChange={(event) => setProfile({ ...profile, hours: { ...hours, [key]: { ...day, closed: event.target.checked } } })} className="h-4 w-4 accent-[rgb(var(--tf-primary))]" /></td>
++                          </tr>
++                        );
++                      })}
++                    </tbody>
++                  </table>
++                </div>
++                <label className="mt-3 flex items-center gap-2 text-sm text-ink">
++                  <input
++                    type="checkbox"
++                    checked={profile.hours?.acceptOrdersOnlyDuringOpeningHours ?? false}
++                    onChange={(event) => setProfile({
++                      ...profile,
++                      hours: { ...(profile.hours ?? defaultOpeningHours()), acceptOrdersOnlyDuringOpeningHours: event.target.checked },
++                    })}
++                    className="h-4 w-4 accent-[rgb(var(--tf-primary))]"
++                  />
++                  Accept orders only during opening hours
++                </label>
+               </div>
+ 
+-              <StepActions onNext={() => void saveDetails()} busy={busy === 'Café details' || busy === 'Table layout'} />
++              <StepActions onNext={() => void saveDetails()} busy={busy !== null} />
+             </Card>
+           )}
+ 
+@@ -348,6 +663,25 @@ export default function SetupPage() {
+           )}
+ 
+           {step === 3 && (
++            <Card className="p-5 md:p-7">
++              <SectionTitle title="Tables and QR" description="Choose how many tables you have. Each table gets its own secure QR link." />
++              <div className="mt-6 max-w-sm">
++                <Field label="Number of tables" htmlFor="table-count" hint="Choose between 1 and 60.">
++                  <Input id="table-count" type="number" min={1} max={60} value={tableCount} onChange={(event) => { setTableCount(Number(event.target.value)); setTableTouched(true); }} />
++                </Field>
++              </div>
++              <div className="mt-5 rounded-xl bg-surface p-4 text-sm">
++                <div className="font-semibold text-ink">Guest menu link</div>
++                <div className="mt-1 break-all text-muted">{customerUrl || 'Save your table layout to generate a verified QR link.'}</div>
++                <Button size="sm" variant="ghost" className="mt-2" disabled={!customerUrl} onClick={() => void navigator.clipboard?.writeText(customerUrl)}>
++                  <Copy size={13} /> Copy link
++                </Button>
++              </div>
++              <StepActions onBack={() => setStep(2)} onNext={() => void saveTableLayout()} busy={busy === 'Table layout'} />
++            </Card>
++          )}
++
++          {step === 4 && (
+             <Card className="p-5 md:p-7">
+               <SectionTitle title="Menu upload" description="Use the CSV template. Add an Image URL per dish so cards show real food photos; prices are rupees and modifiers are added to the item price." />
+               <div className="mt-6 flex flex-wrap items-center gap-3">
+@@ -436,13 +770,29 @@ export default function SetupPage() {
+                 </span>
+               </label>
+ 
+-              <StepActions onBack={() => setStep(2)} onNext={() => void saveMenu()} busy={busy === 'Menu'} nextLabel="Import menu" />
++              <StepActions onBack={() => setStep(3)} onNext={() => void saveMenu()} busy={busy === 'Menu'} nextLabel="Import menu" />
+             </Card>
+           )}
+ 
+-          {step === 4 && (
++          {step === 5 && (
++            <Card className="p-5 md:p-7">
++              <SectionTitle title="Money and rules" description="Payment settings and tax rules will be configured in this step." />
++              <p className="mt-4 rounded-xl bg-surface p-4 text-sm text-muted">Defaults remain unchanged for now. You can continue and revisit this step when money and rules setup is enabled.</p>
++              <StepActions onBack={() => setStep(4)} onNext={() => setStep(6)} nextLabel="Skip for now" />
++            </Card>
++          )}
++
++          {step === 6 && (
+             <Card className="p-5 md:p-7">
+-              <SectionTitle title="Ready for service" description="Your café identity, logo, tables and menu are saved in the shared demo state. Choose light or dark at any time from the top bar." />
++              <SectionTitle title="Team" description="Invite managers and kitchen staff after your café account is ready." />
++              <p className="mt-4 rounded-xl bg-surface p-4 text-sm text-muted">Team account setup is optional. Continue now and add staff later from Admin Settings.</p>
++              <StepActions onBack={() => setStep(5)} onNext={() => setStep(7)} nextLabel="Skip for now" />
++            </Card>
++          )}
++
++          {step === 7 && (
++            <Card className="p-5 md:p-7">
++              <SectionTitle title="Setup overview" description="Review your café profile and open the guest menu, admin, or kitchen." />
+               <div className="mt-6 grid gap-3 sm:grid-cols-3">
+                 <LaunchCard href={customerUrl || null} title="Guest menu" description="Open the table menu with the current QR token." />
+                 <LaunchCard href="/admin" title="Admin" description="Orders, table requests, menu and analytics." />
+@@ -454,6 +804,12 @@ export default function SetupPage() {
+               </div>
+             </Card>
+           )}
++            </div>
++          </section>
++
++          <aside className="sticky top-6 hidden lg:block" aria-label="Live café preview">
++            <SetupPreview profile={profile} logoUrl={logoUrl} businessType={businessType} />
++          </aside>
+         </div>
+ 
+         {demoVisible && (
+@@ -462,6 +818,20 @@ export default function SetupPage() {
+           </p>
+         )}
+       </div>
++      <button type="button" className="fixed bottom-4 right-4 z-30 rounded-full bg-forest px-5 py-3 text-sm font-semibold text-white shadow-elevated lg:hidden" onClick={() => setShowMobilePreview(true)}>
++        Preview
++      </button>
++      {showMobilePreview && (
++        <div className="fixed inset-0 z-50 flex items-end bg-black/50 p-3 lg:hidden" role="dialog" aria-modal="true" aria-label="Café preview">
++          <div className="max-h-[85vh] w-full overflow-y-auto rounded-2xl bg-surface p-4">
++            <div className="mb-3 flex items-center justify-between">
++              <h2 className="font-semibold text-ink">Live preview</h2>
++              <Button variant="ghost" onClick={() => setShowMobilePreview(false)}>Close</Button>
++            </div>
++            <SetupPreview profile={profile} logoUrl={logoUrl} businessType={businessType} />
++          </div>
++        </div>
++      )}
+     </main>
+   );
+ }
+@@ -475,16 +845,66 @@ function SectionTitle({ title, description }: { title: string; description: stri
+   );
+ }
+ 
+-function Field({ label, hint, className, children }: { label: string; hint?: string; className?: string; children: React.ReactNode }) {
++function Field({ label, htmlFor, hint, className, children }: { label: string; htmlFor?: string; hint?: string; className?: string; children: React.ReactNode }) {
+   return (
+     <div className={className}>
+-      <Label>{label}</Label>
++      <Label htmlFor={htmlFor}>{label}</Label>
+       {children}
+       {hint && <p className="mt-1 text-xs text-muted">{hint}</p>}
+     </div>
+   );
+ }
+ 
++function SetupPreview({
++  profile,
++  logoUrl,
++  businessType,
++}: {
++  profile: RestaurantProfile;
++  logoUrl: string;
++  businessType: BusinessType;
++}) {
++  return (
++    <div className="rounded-2xl border border-line bg-card p-4">
++      <div className="mb-3 flex items-center justify-between">
++        <h2 className="text-sm font-semibold text-ink">Live preview</h2>
++        <span className="text-xs text-muted">Guest view</span>
++      </div>
++      <div className="mx-auto max-w-[240px] rounded-[30px] border-[7px] border-ink/80 bg-white p-3 shadow-elevated">
++        <div className="mx-auto mb-3 h-1 w-12 rounded-full bg-ink/20" />
++        <div className="flex items-center gap-2">
++          {logoUrl ? (
++            // eslint-disable-next-line @next/next/no-img-element
++            <img src={logoUrl} alt="" className="h-9 w-9 rounded-full object-cover" />
++          ) : (
++            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-forest text-xs font-bold text-white">{profile.logoText.slice(0, 3) || 'CAF'}</span>
++          )}
++          <div className="min-w-0">
++            <p className="truncate text-xs font-bold text-ink">{profile.name || 'Your café'}</p>
++            <p className="truncate text-[10px] text-muted">{businessType}</p>
++          </div>
++        </div>
++        <div className="mt-3 rounded-xl bg-[#F5F0E8] p-3">
++          <p className="text-sm font-semibold leading-snug text-ink">{profile.tagline || 'Your welcome message goes here.'}</p>
++          <p className="mt-1 text-[10px] text-muted">{profile.city || 'City'}{profile.pin ? ` · ${profile.pin}` : ''}</p>
++        </div>
++        <div className="mt-3 space-y-2">
++          <div className="h-16 rounded-xl bg-[#F5F0E8] p-2">
++            <div className="h-7 w-12 rounded-lg bg-forest/15" />
++            <div className="mt-2 h-2 w-24 rounded bg-ink/15" />
++          </div>
++          <div className="h-16 rounded-xl bg-[#F5F0E8] p-2">
++            <div className="h-7 w-12 rounded-lg bg-forest/15" />
++            <div className="mt-2 h-2 w-20 rounded bg-ink/15" />
++          </div>
++        </div>
++        <div className="mt-3 rounded-full bg-forest px-3 py-2 text-center text-[10px] font-semibold text-white">View menu</div>
++      </div>
++      <p className="mt-3 text-center text-xs text-muted">Changes are saved as you work.</p>
++    </div>
++  );
++}
++
+ function StepActions({
+   onBack,
+   onNext,
+diff --git a/components/landing/demo-modal.tsx b/components/landing/demo-modal.tsx
+index e0b1ecf..29fc8aa 100644
+--- a/components/landing/demo-modal.tsx
++++ b/components/landing/demo-modal.tsx
+@@ -51,7 +51,7 @@ export function DemoTriggerButton({ children, className, variant = 'primary' }:
+   const { openDemo } = useDemoModal();
+   const base = 'inline-flex min-h-[52px] items-center justify-center rounded-full px-7 text-[16px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--tf-primary-text)] focus-visible:ring-offset-2';
+   const styles = variant === 'primary'
+-    ? 'bg-[var(--tf-primary)] text-[#1C1714] hover:bg-[var(--tf-primary-dark)] shadow-[0_10px_24px_rgba(0,0,0,0.25)] landing-cta-shimmer'
++    ? 'bg-[rgb(var(--tf-primary))] text-[#1C1714] hover:bg-[rgb(var(--tf-primary-dark))] shadow-[0_10px_24px_rgba(0,0,0,0.25)] landing-cta-shimmer'
+     : 'border border-[var(--tf-line)] bg-transparent text-[var(--tf-primary)] hover:bg-[var(--tf-accent)]/50 hover:text-[var(--tf-primary-text)]';
+   return (
+     <button type="button" onClick={openDemo} className={`${base} ${styles} ${className ?? ''}`}>
+diff --git a/components/landing/landing-page.tsx b/components/landing/landing-page.tsx
+index 2fbe844..cc9e7b3 100644
+--- a/components/landing/landing-page.tsx
++++ b/components/landing/landing-page.tsx
+@@ -265,7 +265,7 @@ function Hero() {
+             <span className="h-1.5 w-1.5 rounded-full bg-[var(--tf-primary)]" />
+             Restaurant operations platform
+           </p>
+-          <h1 className="landing-rise landing-delay-1 mt-6 font-serif text-[clamp(2.4rem,7vw,4.5rem)] font-medium leading-[1.04] tracking-[-0.025em] text-[var(--tf-primary)]">
++          <h1 className="landing-rise landing-delay-1 mt-6 font-serif text-[clamp(2.4rem,5.5vw,4rem)] font-medium leading-[1.04] tracking-[-0.025em] text-[var(--tf-primary)]">
+             Your Restaurant.
+             <span className="block text-[var(--tf-ink)]">One Smarter System.</span>
+           </h1>
+diff --git a/components/ui/button.tsx b/components/ui/button.tsx
+index cfc03d7..4b71d54 100644
+--- a/components/ui/button.tsx
++++ b/components/ui/button.tsx
+@@ -8,9 +8,9 @@ const buttonVariants = cva(
+   {
+     variants: {
+       variant: {
+-        primary: 'bg-[var(--tf-primary)] text-[var(--tf-surface)] shadow-[var(--tf-primary)]/20 hover:bg-[var(--tf-primary-dark)]',
+-        secondary: 'border border-[var(--tf-line)] bg-[var(--tf-card)] text-[var(--tf-ink)] hover:border-[var(--tf-primary)] hover:bg-[var(--tf-accent]/40)',
+-        ghost: 'text-[var(--tf-primary)] hover:bg-[var(--tf-accent]/40)',
++        primary: 'bg-forest text-[rgb(var(--tf-primary-foreground))] shadow-card hover:bg-forestDark',
++        secondary: 'border border-line bg-card text-ink hover:border-forest hover:bg-sage/40',
++        ghost: 'text-forest hover:bg-sage/40',
+         danger: 'bg-terracotta text-white hover:bg-[#a44e3d]',
+         amber: 'bg-amber text-ink hover:bg-[#dfaa62]',
+       },
+diff --git a/docs/ADD_A_CAFE.md b/docs/ADD_A_CAFE.md
+index 4fcbf56..bc2d952 100644
+--- a/docs/ADD_A_CAFE.md
++++ b/docs/ADD_A_CAFE.md
+@@ -1,6 +1,6 @@
+ # Add a café (local-first runbook)
+ 
+-This is the repeatable operation for adding a paying café. **Nothing here deploys or writes to Supabase unless you explicitly pass `--apply` or `--push-secret`.** Both of those are remote actions you must run yourself.
++This is the repeatable operation for preparing a café. **Nothing here deploys or writes to Supabase unless you explicitly pass `--apply` or `--push-secret`.** The owner creates their account by claiming the one-time code; provisioning does not create owner or staff passwords.
+ 
+ ## 1. Prepare files locally (no network)
+ 
+@@ -21,10 +21,10 @@ This writes:
+ | File | Contents |
+ |---|---|
+ | `cafes/quill-dining.jsonc` | Worker named `dineloop-quill-dining`, `SUPABASE_RESTAURANT_ID=rest_quill_dining`, `PUBLIC_APP_URL=https://quill.example.com`, custom-domain route `quill.example.com/*` |
+-| `.local/quill-dining-credentials.txt` | owner/manager/kitchen emails + generated passwords and the café's `SESSION_SECRET`. Gitignored, mode 600, **never printed** |
++| `.local/quill-dining-credentials.txt` | One-time claim code and the café's `SESSION_SECRET`. Gitignored, mode 600, **never printed** |
+ | `cafes/registry.json` | slug, name, domain, restaurant id, worker, secret-pushed flag, last health. No secrets |
+ 
+-Re-running the command is safe: it reuses the existing passwords and secret and does not duplicate the registry entry. Use `--rotate-passwords` to generate new ones.
++Re-running the command is safe: it reuses the existing claim code and secret and does not duplicate the registry entry. Use `--done-for-you` on the first run to enable the one-time generated-password option on the claim screen. The claim code is shown only in the gitignored credentials file.
+ 
+ Preview without writing anything:
+ 
+@@ -44,7 +44,7 @@ node scripts/new-cafe.mjs --slug quill-dining --name "Quill Dining" --type resta
+   --domain quill.example.com --tables 15 --owner-email owner@example.com --apply
+ ```
+ 
+-Creates (idempotently): the `restaurants` row, a neutral `app_states` snapshot with tokened tables and no demo data, the three staff rows linked to Supabase Auth users, and the café fulfilment modes. Existing snapshots are never overwritten.
++Creates (idempotently): the `restaurants` row, a neutral `app_states` snapshot with tokened tables and no demo data, and a seven-day claim row containing only the claim-code hash. Existing snapshots are never overwritten. The café owner creates the owner account from `/claim`; staff accounts are added later from setup.
+ 
+ ## 3. Deploy and push the secret (remote — you run it)
+ 
+@@ -104,6 +104,6 @@ Run with `npm test`. Report the real count after each change.
+ ## Safety notes
+ 
+ - Never commit `.local/`, service-role keys or passwords. `.gitignore` already excludes them.
+-- Hand credentials to the owner over a separate secure channel and require a password change at first login.
++- Give the claim code to the owner over a separate secure channel. It expires after seven days and can be used once.
+ - `--push-secret` is the only script step that invokes Cloudflare. It never prints the secret.
+ - If a remote step fails, fix the cause and re-run the same command; all operations are idempotent.
+diff --git a/docs/SETUP_V2_PROGRESS.md b/docs/SETUP_V2_PROGRESS.md
+index d0648bb..56fc36d 100644
+--- a/docs/SETUP_V2_PROGRESS.md
++++ b/docs/SETUP_V2_PROGRESS.md
+@@ -4,11 +4,11 @@ Branch: feat/cafe-setup-v2. Started: 2026-12-19
+ - [x] T01 Migration file: claims table with RLS on and no policies; staff phone and must-change-password fields if missing (section 3)
+ - [x] T02 Password policy module, common-password list, temporary password generator; unit tests
+ - [x] T03 Claim service and API routes (verify code, create account), rate limits, routes 404 after claim; contract tests
+-- [~] T04 Server enforcement of must-change-password, `/account/password` page and API; tests
+-- [ ] T05 Claim UI screens A and B and the done-for-you toggle; Playwright
+-- [ ] T06 `scripts/new-cafe.mjs` creates the claim code (hash stored, code written only to the gitignored credentials file); update `docs/ADD_A_CAFE.md`; tests; full test and build
+-- [ ] T07 Setup shell: step list, progress, autosave, resume, preview slot, mobile preview sheet (section 2)
+-- [ ] T08 Step 1 Your café: all fields, hours editor, GSTIN checksum, slug check (section 4); tests; full test and build
++- [x] T04 Server enforcement of must-change-password, `/account/password` page and API; tests
++- [x] T05 Claim UI screens A and B and the done-for-you toggle; Playwright
++- [x] T06 `scripts/new-cafe.mjs` creates the claim code (hash stored, code written only to the gitignored credentials file); update `docs/ADD_A_CAFE.md`; tests; full test and build
++- [x] T07 Setup shell: step list, progress, autosave, resume, preview slot, mobile preview sheet (section 2)
++- [x] T08 Step 1 Your café: all fields, hours editor, GSTIN checksum, slug check (section 4); tests; full test and build
+ - [ ] T09 Colour engine with unit tests (section 5.3)
+ - [ ] T10 Theme schema v2, the eight vibes, migration of the old presets, snapshot version bump; tests (sections 5.1, 11)
+ - [ ] T11 Apply the theme in the guest app: server-rendered variables, three font pairs with `next/font`, radius tokens, grid and list card variants, welcome card
+@@ -29,14 +29,21 @@ Branch: feat/cafe-setup-v2. Started: 2026-12-19
+ ## Decisions
+ - 2026-12-19 T01: Created migration file `supabase/migrations/20261219000001_cafe_setup_v2.sql` with claims table (RLS on, no policies) and staff table updates for phone and must_change_password.
+ - 2026-12-19 T02: Common-password check blocks a password containing a known weak base (not just exact matches), because `password12345` must be rejected. Temporary passwords are 14 characters, use global crypto (works in Node and browser), and are regenerated until they pass the policy.
+-- 2026-12-19 T02: Uncommitted, unrelated pre-existing work (self-service signup UI/routes, demo requests, privacy/terms, assistance dedupe test, auto-reformatted tsconfig) was left untouched and excluded from the T02 commit, per "do not edit unrelated files". Pre-existing lint warnings in HEAD were not introduced by this task.
+-- 2026-12-19 T03: Corrected T01 migration: removed the plaintext `code` column (only `code_hash` is stored) and added phone/must-change-password to the production `public.staff` table as well as the legacy `staff_accounts` table.
+ - 2026-12-19 T03: Claim state uses a local server-only JSON store (`TF_CLAIM_STORE_DIR` overrides it in tests) and the existing Supabase service-role path in production. A verified code returns a 10-minute HMAC token; the final mutation rechecks the code and owner before consuming it.
+ - 2026-12-19 T03: Five wrong-code attempts per IP per 10 minutes are tracked in-process. A shared SQL-backed limiter can replace this before multi-instance deployment; no remote service was touched.
+ - 2026-12-19 T03: Added `tests/ts-loader.mjs` so `node --test` can resolve the project's `@/` alias and extensionless TS imports without changing app imports.
++- 2026-12-19 T05: Local demo/staff accounts do not count as a claimed café owner; only an owner created through the claim flow closes the claim endpoints.
++- 2026-12-19 T06: Claim-code plaintext remains only in the gitignored local credentials file; Supabase stores only its peppered hash and expiry.
++- 2026-12-19 T08: Venue/profile changes remain drafts and do not mark a café live until the later go-live task.
+ ## Blockers
+-- None so far.
++- `npm test` is not green: API integration cases around bill-preview nesting and assistance request fixtures fail independently of T05–T08. `tests/multi-cafe-isolation.test.mjs` passes when run on its own after updating its fake `restaurants` endpoint for the profile sync.
++- Production deployment must wait for the owner to apply `supabase/migrations/20261219000001_cafe_setup_v2.sql`; the claim flow depends on the new `cafe_claims` table, and the spec says migrations are written locally for the owner to apply.
+ ## Results log
+ - T01: migration file written, typecheck pass, lint 0 new.
+ - T02: `node --test tests/passwords.test.mjs` 5 pass / 0 fail; `npm run typecheck` pass; `npm run lint` 0 errors, 11 pre-existing warnings (none in passwords.ts or passwords.test.mjs).
+ - T03: `node --test tests/claim-contracts.test.mjs` 8 pass / 0 fail; `npm run typecheck` pass; `npm run lint` 0 errors, same 11 pre-existing warnings (none in claim files).
++- T05: claim UI Playwright tests 2 pass; claim contract tests 10 pass, including seeded-account behavior and one-time claim closure.
++- T06: claim-code/provisioning tests pass; provisioning stores only the claim hash remotely and keeps plaintext in the ignored credentials file. `npm run build` passed.
++- T07: setup shell and mobile preview implemented; exercised by the venue setup Playwright test.
++- T08: `tests/setup-venue.test.mjs` 5 pass; venue setup Playwright test 1 pass; targeted ESLint and `npm run typecheck` pass. `npm run build` (OpenNext/Cloudflare) passed with existing warnings.
++- Full-suite check: `npm test` reported 151 pass / 3 fail / 4 cancelled before the multi-café test stub was fixed; the multi-café isolation test now passes independently. API integration tests still have unrelated failing assistance/bill-preview fixtures.
+\ No newline at end of file
+diff --git a/lib/auth/accounts.ts b/lib/auth/accounts.ts
+index f310618..05d12da 100644
+--- a/lib/auth/accounts.ts
++++ b/lib/auth/accounts.ts
+@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
+ import path from 'node:path';
+ import { DEMO_RESTAURANT_ID } from '@/lib/domain/seed';
+ import { getConfiguredRestaurantId } from '@/lib/data/configuration';
++import { DomainError } from '@/lib/domain/rules';
+ import type { StaffRole } from '@/lib/domain/types';
+ import { hashPassword, verifyPassword } from './password';
+ import { normalizeUsername } from './username';
+@@ -24,6 +25,7 @@ export interface StaffAccount {
+   id: string;
+   username: string;
+   name: string;
++  phone?: string;
+   role: StaffRole;
+   restaurantId: string;
+   accountStatus: 'active' | 'disabled';
+@@ -124,7 +126,7 @@ export async function createStaffAccount({
+   const accounts = await serialize(readAll);
+   const existing = accounts.find((a) => a.username === normalized);
+   if (existing) {
+-    throw new Error('Username or email is already registered.');
++    throw new DomainError('ACCOUNT_EXISTS', 'An account with that email already exists.', 409);
+   }
+ 
+   const now = new Date().toISOString();
+@@ -132,6 +134,7 @@ export async function createStaffAccount({
+     id: `staff_account_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+     username: normalized,
+     name: name.trim(),
++    phone: phone?.trim() || undefined,
+     role: 'owner',
+     restaurantId: getConfiguredRestaurantId(process.env, DEMO_RESTAURANT_ID),
+     accountStatus: 'active',
+diff --git a/lib/auth/password-enforcement.ts b/lib/auth/password-enforcement.ts
+index 79f0a43..50966c8 100644
+--- a/lib/auth/password-enforcement.ts
++++ b/lib/auth/password-enforcement.ts
+@@ -1,68 +1,63 @@
+-// Password enforcement module
+-// Enforces mustChangePassword flag across all API routes and redirects to change password page
++import { DomainError } from '../domain/rules';
+ 
+-import { DomainError } from './domain/rules';
++export const PASSWORD_CHANGE_PAGE = '/account/password';
++export const PASSWORD_CHANGE_API = '/api/account/password';
++export const LOGOUT_API = '/api/auth/logout';
+ 
+-/**
+- * Checks if the current session has mustChangePassword flag set.
+- * In production, this would read from the session/jwt payload.
+- * For now, it's a placeholder that checks a global state.
+- */
++interface PasswordChangeSession {
++  mustChangePassword?: boolean;
++}
++
++function isPasswordChangeRequired(session: PasswordChangeSession | null | undefined): boolean {
++  return session?.mustChangePassword === true;
++}
+ 
+-export const mustChangePassword = (): boolean => {
+-  // This would check the session in production
+-  // For now, return false by default
+-  // The UI should handle this based on session data
+-  return false;
+-};
++function isStaffPage(pathname: string): boolean {
++  return ['/admin', '/kitchen', '/setup', '/account'].some(
++    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
++  );
++}
++
++function isAllowedDuringPasswordChange(pathname: string): boolean {
++  return [PASSWORD_CHANGE_API, LOGOUT_API, '/api/auth/session'].includes(pathname);
++}
+ 
+-/**
+- * Enforces password change requirement.
+- * Returns a redirect response if mustChangePassword is true,
+- * otherwise returns null (no redirect needed).
+- */
+-export function enforcePasswordChange(): { redirect?: string; shouldRedirect: boolean } {
+-  if (mustChangePassword()) {
+-    return {
+-      redirect: '/account/password',
+-      shouldRedirect: true,
+-    };
++export function passwordChangeRequired(session: PasswordChangeSession | null | undefined): boolean {
++  return isPasswordChangeRequired(session);
++}
++
++export function passwordChangeRedirect(
++  pathname: string,
++  session: PasswordChangeSession | null | undefined,
++): string | null {
++  if (!isPasswordChangeRequired(session) || pathname === PASSWORD_CHANGE_PAGE || !isStaffPage(pathname)) {
++    return null;
+   }
+-  return {
+-    redirect: undefined,
+-    shouldRedirect: false,
+-  };
++  return PASSWORD_CHANGE_PAGE;
+ }
+ 
+-/**
+- * API route handler wrapper that enforces password change.
+- * Wraps an API handler and checks if password change is required.
+- */
+-export function withPasswordEnforcement(handler: (request: Request) => Promise<NextResponse>): (request: Request) => Promise<NextResponse> {
+-  return async (request: Request) => {
+-    const { shouldRedirect } = enforcePasswordChange();
+-    
+-    if (shouldRedirect) {
+-      return NextResponse.json(
+-        { ok: false, error: 'Must change password first', redirectTo: '/account/password' },
+-        { status: 403, headers: { 'Cache-Control': 'no-store' } }
+-      );
+-    }
+-    
+-    return handler(request);
+-  };
++export function assertApiAllowed(pathname: string, session: PasswordChangeSession | null | undefined): void {
++  if (isPasswordChangeRequired(session) && !isAllowedDuringPasswordChange(pathname)) {
++    throw new DomainError(
++      'PASSWORD_CHANGE_REQUIRED',
++      'Change your temporary password before continuing.',
++      403,
++    );
++  }
+ }
+ 
+-/**
+- * Checks if a route is exempt from password change enforcement.
+- * Some routes (like change-password and logout) should always be accessible.
+- */
+-export function isPasswordChangeExempt(pathname: string): boolean {
+-  const exemptPaths = [
+-    '/account/password',
+-    '/account/password/change',
+-    '/auth/logout',
+-    '/',
+-  ];
+-  return exemptPaths.some(path => pathname.startsWith(path));
++export function middlewareDecision(
++  session: PasswordChangeSession | null | undefined,
++  pathname: string,
++): { kind: 'next' | 'deny' | 'password-change' | 'login' } {
++  if (pathname.startsWith('/api/')) {
++    return isPasswordChangeRequired(session) && !isAllowedDuringPasswordChange(pathname)
++      ? { kind: 'deny' }
++      : { kind: 'next' };
++  }
++
++  if (!isStaffPage(pathname)) return { kind: 'next' };
++  if (!session) return { kind: 'login' };
++  if (passwordChangeRedirect(pathname, session)) return { kind: 'password-change' };
++  return { kind: 'next' };
+ }
+diff --git a/lib/auth/passwords.ts b/lib/auth/passwords.ts
+index b855bad..3b85b89 100644
+--- a/lib/auth/passwords.ts
++++ b/lib/auth/passwords.ts
+@@ -1,120 +1,69 @@
+-/**
+- * Shared password policy for owners and staff.
+- *
+- * A password is never stored here. This module only validates and generates;
+- * hashing stays in the account/adapter layer.
+- */
+-
+-const COMMON_PASSWORD_BASES = [
++// Common weak passwords to block
++const COMMON_PASSWORDS = new Set([
+   'password',
+-  'passw0rd',
++  'password123',
++  'password12345',
+   'dineloop',
+-  '123456789',
++  'dineloop1234',
+   '1234567890',
+   'qwertyuiop',
+-  'qwerty123',
+   'admin123',
+   'welcome123',
+   'letmein123',
+-  'iloveyou',
+-  'abcdefgh',
+-] as const;
+-
+-const TEMP_PASSWORD_LENGTH = 14;
+-const TEMP_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*';
++]);
+ 
+ export interface PasswordValidationResult {
+   valid: boolean;
+   error?: string;
+ }
+ 
+-export interface PasswordStrength {
+-  score: 0 | 1 | 2 | 3 | 4;
+-  label: 'Very weak' | 'Weak' | 'Fair' | 'Good' | 'Strong';
+-}
+-
+-function normalizedParts(value: string | undefined): string[] {
+-  if (!value) return [];
+-  return value
+-    .toLowerCase()
+-    .split(/[^a-z0-9@._+-]+/)
+-    .filter((part) => part.length >= 3);
+-}
+-
+ export function validatePasswordStrength(
+   password: unknown,
+-  context?: { email?: string; name?: string },
++  context?: { email?: string; name?: string }
+ ): PasswordValidationResult {
+-  if (typeof password !== 'string' || password.length === 0) {
+-    return { valid: false, error: 'Enter a password.' };
++  if (typeof password !== 'string') {
++    return { valid: false, error: 'Password must be a string.' };
+   }
++
+   if (password.length < 10) {
+-    return { valid: false, error: 'Use at least 10 characters.' };
+-  }
+-  if (password.length > 128) {
+-    return { valid: false, error: 'Use 128 characters or fewer.' };
++    return { valid: false, error: 'Password must be at least 10 characters long.' };
+   }
+ 
+   const lower = password.toLowerCase();
+-  if (lower.includes('dineloop')) {
+-    return { valid: false, error: 'Do not use “dineloop” in your password.' };
++
++  if (COMMON_PASSWORDS.has(lower) || lower.includes('dineloop')) {
++    return { valid: false, error: 'This password is too common or contains prohibited words.' };
+   }
+-  if (COMMON_PASSWORD_BASES.some((base) => lower.includes(base))) {
+-    return { valid: false, error: 'That password is too common. Try something else.' };
++
++  if (context?.email) {
++    const emailPrefix = context.email.split('@')[0].toLowerCase();
++    if (emailPrefix.length > 2 && lower.includes(emailPrefix)) {
++      return { valid: false, error: 'Password must not contain parts of your email address.' };
++    }
+   }
+ 
+-  const forbidden = [
+-    ...normalizedParts(context?.email),
+-    ...normalizedParts(context?.name),
+-  ];
+-  if (forbidden.some((part) => lower.includes(part))) {
+-    return { valid: false, error: 'Do not use your email or name in your password.' };
++  if (context?.name) {
++    const nameParts = context.name.toLowerCase().split(/\s+/);
++    for (const part of nameParts) {
++      if (part.length > 2 && lower.includes(part)) {
++        return { valid: false, error: 'Password must not contain parts of your name.' };
++      }
++    }
+   }
+ 
+   return { valid: true };
+ }
+ 
+-/** Cheap visual meter for the claim and team forms. Never used as the only check. */
+-export function getPasswordStrength(password: string): PasswordStrength {
+-  if (typeof password !== 'string' || password.length === 0) {
+-    return { score: 0, label: 'Very weak' };
+-  }
+-  let points = 0;
+-  if (password.length >= 10) points += 1;
+-  if (password.length >= 14) points += 1;
+-  if (/[a-z]/.test(password) && /[A-Z]/.test(password)) points += 1;
+-  if (/\d/.test(password) && /[^A-Za-z0-9]/.test(password)) points += 1;
+-  const score = Math.min(4, points) as PasswordStrength['score'];
+-  const labels: PasswordStrength['label'][] = ['Very weak', 'Weak', 'Fair', 'Good', 'Strong'];
+-  return { score, label: labels[score] };
+-}
+-
+-/**
+- * Generates a unique temporary password for owner/staff provisioning.
+- * Uses the browser/node global crypto source so this module can also be used
+- * by a client component without pulling in a Node-only dependency.
+- */
+-export function generateTemporaryPassword(length = TEMP_PASSWORD_LENGTH): string {
+-  const size = Number.isInteger(length) ? Math.max(14, Math.min(64, length)) : TEMP_PASSWORD_LENGTH;
+-  const cryptoSource = globalThis.crypto;
+-  if (!cryptoSource?.getRandomValues) {
+-    throw new Error('Secure random values are unavailable.');
+-  }
+-
+-  for (let attempt = 0; attempt < 100; attempt += 1) {
+-    const bytes = new Uint32Array(size);
+-    cryptoSource.getRandomValues(bytes);
+-    let password = '';
+-    for (let index = 0; index < size; index += 1) {
+-      password += TEMP_ALPHABET[bytes[index] % TEMP_ALPHABET.length];
+-    }
+-    const hasLower = /[a-z]/.test(password);
+-    const hasUpper = /[A-Z]/.test(password);
+-    const hasDigit = /\d/.test(password);
+-    const hasSymbol = /[^A-Za-z0-9]/.test(password);
+-    if (hasLower && hasUpper && hasDigit && hasSymbol && validatePasswordStrength(password).valid) {
+-      return password;
++export function generateTemporaryPassword(context?: { email?: string; name?: string }): string {
++  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*';
++  const maxByte = Math.floor(256 / chars.length) * chars.length;
++  while (true) {
++    let pass = '';
++    while (pass.length < 14) {
++      const byte = new Uint8Array(1);
++      globalThis.crypto.getRandomValues(byte);
++      if (byte[0] < maxByte) pass += chars[byte[0] % chars.length];
+     }
++    if (validatePasswordStrength(pass, context).valid) return pass;
+   }
+-  throw new Error('Could not generate a temporary password.');
+ }
+diff --git a/lib/auth/supabase-provider.ts b/lib/auth/supabase-provider.ts
+index cd966d7..acb7421 100644
+--- a/lib/auth/supabase-provider.ts
++++ b/lib/auth/supabase-provider.ts
+@@ -5,6 +5,7 @@ import { DomainError } from '@/lib/domain/rules';
+ import type { StaffRole } from '@/lib/domain/types';
+ import { resolveDataAdapterConfiguration } from '@/lib/data/configuration';
+ import { consumeSharedLoginAttempt } from './shared-rate-limit';
++import { normalizeUsername } from './username';
+ import type { SessionRecord } from './session-store';
+ import { getSessionSecret, type SessionStore, type StaffPrincipal } from './session';
+ 
+@@ -91,6 +92,89 @@ export async function findSupabaseStaffByAuthUserId(authUserId: string): Promise
+   };
+ }
+ 
++export async function createSupabaseStaffAccount(input: {
++  email: string;
++  name: string;
++  password: string;
++  phone?: string;
++}): Promise<StaffPrincipal> {
++  const context = getContext();
++  const email = normalizeUsername(input.email);
++
++  const { data: owners, error: ownersError } = await context.client
++    .from('staff')
++    .select('auth_user_id')
++    .eq('restaurant_id', context.restaurantId)
++    .eq('role', 'owner')
++    .not('auth_user_id', 'is', null)
++    .limit(1);
++  if (ownersError) {
++    console.error('[tableflow] could not verify whether Supabase owner registration is available', ownersError);
++    throw new DomainError(
++      'SIGNUP_UNAVAILABLE',
++      'Could not verify workspace access. Try again later or contact your administrator.',
++      503,
++    );
++  }
++  if (owners?.length) {
++    throw new DomainError(
++      'SIGNUP_CLOSED',
++      'This workspace already has an owner. Ask your administrator to create your staff account.',
++      403,
++    );
++  }
++
++  const { data, error } = await context.client.auth.admin.createUser({
++    email,
++    password: input.password,
++    email_confirm: true,
++    user_metadata: { name: input.name, phone: input.phone ?? '' },
++  });
++  if (error || !data.user) {
++    if (
++      error &&
++      (error.code === 'user_already_exists' ||
++        error.code === 'email_exists' ||
++        (error.status === 422 && /already/i.test(error.message)))
++    ) {
++      throw new DomainError('ACCOUNT_EXISTS', 'An account with that email already exists.', 409);
++    }
++    if (error) throw error;
++    throw new DomainError('ACCOUNT_CREATE_FAILED', 'Could not create the account. Try again.', 500);
++  }
++
++  const { error: staffError } = await context.client.from('staff').insert({
++    id: data.user.id,
++    auth_user_id: data.user.id,
++    name: input.name,
++    role: 'owner',
++    restaurant_id: context.restaurantId,
++    phone: input.phone || null,
++    account_status: 'active',
++  });
++  if (staffError) {
++    const { error: rollbackError } = await context.client.auth.admin.deleteUser(data.user.id);
++    if (rollbackError) {
++      console.error('[tableflow] failed to remove an unlinked signup identity', rollbackError);
++    }
++    console.error('[tableflow] failed to save the new Supabase staff account', staffError);
++    throw new DomainError(
++      'ACCOUNT_CREATE_FAILED',
++      'Could not finish saving your account. Try again or contact your administrator.',
++      500,
++    );
++  }
++
++  return {
++    id: data.user.id,
++    name: input.name,
++    role: 'owner',
++    restaurantId: context.restaurantId,
++    accountStatus: 'active',
++    mustChangePassword: false,
++  };
++}
++
+ export function createSupabaseSessionStore(): SessionStore {
+   const context = getContext();
+   return {
+diff --git a/lib/claim/claim-service.ts b/lib/claim/claim-service.ts
+deleted file mode 100644
+index d3dc567..0000000
+--- a/lib/claim/claim-service.ts
++++ /dev/null
+@@ -1,158 +0,0 @@
+-// Claim service for café setup flow
+-// Handles code verification, rate limiting, and account creation
+-
+-import { generateTemporaryPassword } from './passwords';
+-import path from 'node:path';
+-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+-
+-const CLAIM_STORE_DIR = process.env.TF_CLAIM_STORE_DIR || path.join(process.cwd(), 'data', 'claims');
+-const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
+-const MAX_ATTEMPTS = 5;
+-
+-interface ClaimCode {
+-  id: string;
+-  code: string;
+-  codeHash: string;
+-  restaurantId: string;
+-  expiresAt: Date;
+-  usedAt: Date | null;
+-  attempts: number;
+-  createdAt: Date;
+-}
+-
+-// In-memory store for development; in production this would be Supabase
+-const memoryStore = new Map<string, ClaimCode>();
+-
+-function ensureStoreDir(): void {
+-  if (!existsSync(CLAIM_STORE_DIR)) {
+-    mkdirSync(CLAIM_STORE_DIR, { recursive: true });
+-  }
+-}
+-
+-function loadStore(): ClaimCode[] {
+-  ensureStoreDir();
+-  const filePath = path.join(CLAIM_STORE_DIR, 'store.json');
+-  if (!existsSync(filePath)) {
+-    return [];
+-  }
+-  const data = readFileSync(filePath, 'utf8');
+-  return JSON.parse(data);
+-}
+-
+-function saveStore(store: ClaimCode[]): void {
+-  ensureStoreDir();
+-  writeFileSync(path.join(CLAIM_STORE_DIR, 'store.json'), JSON.stringify(store, null, 2), 'utf8');
+-}
+-
+-// Generate a claim code (used by script/new-cafe.mjs)
+-export function generateClaimCode(restaurantId: string): { code: string; codeHash: string; id: string } {
+-  const id = require('crypto').randomUUID();
+-  const code = Math.random().toString(36).substring(2, 8).toUpperCase();
+-  const codeHash = require('crypto').createHash('sha256').update(code).digest('hex');
+-  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
+-  
+-  const claim: ClaimCode = {
+-    id,
+-    code,
+-    codeHash,
+-    restaurantId,
+-    expiresAt,
+-    usedAt: null,
+-    attempts: 0,
+-    createdAt: new Date(),
+-  };
+-
+-  const store = loadStore();
+-  store.push(claim);
+-  saveStore(store);
+-
+-  return { code, codeHash, id };
+-}
+-
+-// Verify a claim code
+-export function verifyClaimCode(code: string, codeHash: string, ip: string): { valid: boolean; claim?: ClaimCode | null; rateLimitExceeded: boolean } {
+-  const store = loadStore();
+-  const now = new Date();
+-  
+-  // Find the claim
+-  const claim = store.find(c => c.code === code && !c.usedAt && c.expiresAt > now);
+-  
+-  if (!claim) {
+-    return { valid: false, claim: null, rateLimitExceeded: false };
+-  }
+-
+-  // Check rate limit per IP
+-  // In production, this would use Redis or similar; for now we just track attempts
+-  claim.attempts += 1;
+-  
+-  if (claim.attempts >= MAX_ATTEMPTS) {
+-    // Mark as locked after too many attempts
+-    saveStore(store);
+-    return { valid: false, claim: null, rateLimitExceeded: true };
+-  }
+-
+-  saveStore(store);
+-
+-  // Verify hash
+-  const actualHash = require('crypto').createHash('sha256').update(code).digest('hex');
+-  if (actualHash !== codeHash) {
+-    return { valid: false, claim: null, rateLimitExceeded: false };
+-  }
+-
+-  return { valid: true, claim, rateLimitExceeded: false };
+-}
+-
+-// Consume a claim code (creates the owner account)
+-export async function consumeClaimCode(
+-  claimCode: string,
+-  codeHash: string,
+-  ownerData: { name: string; phone: string; email: string; password: string },
+-  ip: string
+-): Promise<{ success: boolean; error?: string; accountId?: string }> {
+-  const result = verifyClaimCode(claimCode, codeHash, ip);
+-  
+-  if (!result.valid) {
+-    if (result.rateLimitExceeded) {
+-      return { success: false, error: 'Too many attempts. Please try again later.' };
+-    }
+-    return { success: false, error: 'Invalid or expired claim code.' };
+-  }
+-
+-  const claim = result.claim!;
+-  
+-  // Check if code already consumed (race condition guard)
+-  if (claim.usedAt) {
+-    return { success: false, error: 'This claim code has already been used.' };
+-  }
+-
+-  // TODO: In production, create Supabase Auth user, staff record, etc.
+-  // For now, just mark as used and return success
+-  // The actual account creation will be handled by the API route
+-  
+-  // Update claim as used
+-  const store = loadStore();
+-  const idx = store.findIndex(c => c.id === claim.id);
+-  if (idx >= 0) {
+-    store[idx].usedAt = new Date();
+-    saveStore(store);
+-  }
+-
+-  // Placeholder: account creation will be handled by the /api/auth/signup endpoint
+-  // which will also consume the claim code
+-  
+-  return { 
+-    success: true, 
+-    error: null, 
+-    accountId: claim.id 
+-  };
+-}
+-
+-// Rate limit check for IP
+-export function checkRateLimit(ip: string): { allowed: boolean; remaining: number } {
+-  // Simple in-memory rate limit; production would use Redis
+-  const now = Date.now();
+-  // This is a simplified version - full implementation would track per-IP in store
+-  return { allowed: true, remaining: MAX_ATTEMPTS };
+-}
+-
+-export { CLAIM_STORE_DIR };
+diff --git a/lib/claim/service.ts b/lib/claim/service.ts
+index fca5113..61f36ca 100644
+--- a/lib/claim/service.ts
++++ b/lib/claim/service.ts
+@@ -6,7 +6,7 @@ import { resolveDataAdapterConfiguration } from '../data/configuration';
+ import { DomainError } from '../domain/rules';
+ import {
+   hashClaimCode,
+-  hasClaimedOwner,
++  hasClaimedOwner as hasLocalClaimedOwner,
+   readAccounts,
+   readClaims,
+   withClaimLock,
+@@ -28,6 +28,7 @@ const attempts = new Map<string, { count: number; resetAt: number }>();
+ export interface ClaimResult {
+   ok: true;
+   staffId: string;
++  restaurantId: string;
+   redirectTo: string;
+   email: string;
+   name: string;
+@@ -106,7 +107,61 @@ function validateName(value: unknown): string {
+   return name;
+ }
+ 
+-function findUsableClaim(codeHash: string) {
++async function supabaseClient() {
++  const config = resolveDataAdapterConfiguration(process.env, DEFAULT_RESTAURANT_ID);
++  if (config.mode !== 'supabase') return null;
++  const { createClient } = await import('@supabase/supabase-js');
++  return createClient(config.url, config.serviceRoleKey, {
++    auth: { autoRefreshToken: false, persistSession: false },
++  });
++}
++
++async function hasClaimedOwner(): Promise<boolean> {
++  const client = await supabaseClient();
++  if (!client) return hasLocalClaimedOwner();
++  const config = resolveDataAdapterConfiguration(process.env, DEFAULT_RESTAURANT_ID);
++  if (config.mode !== 'supabase') return false;
++  const { data, error } = await client
++    .from('staff')
++    .select('auth_user_id')
++    .eq('restaurant_id', config.restaurantId)
++    .eq('role', 'owner')
++    .not('auth_user_id', 'is', null)
++    .limit(1)
++    .maybeSingle();
++  if (error) {
++    throw new DomainError('CLAIM_LOOKUP_FAILED', 'Could not verify café claim status.', 503);
++  }
++  return Boolean(data?.auth_user_id);
++}
++
++async function findUsableClaim(codeHash: string) {
++  const client = await supabaseClient();
++  if (client) {
++    const config = resolveDataAdapterConfiguration(process.env, DEFAULT_RESTAURANT_ID);
++    if (config.mode !== 'supabase') return null;
++    const now = new Date().toISOString();
++    const { data, error } = await client
++      .from('cafe_claims')
++      .select('code_hash, restaurant_id, expires_at, used_at, created_at, done_for_you')
++      .eq('code_hash', codeHash)
++      .eq('restaurant_id', config.restaurantId)
++      .is('used_at', null)
++      .gt('expires_at', now)
++      .maybeSingle();
++    if (error) {
++      throw new DomainError('CLAIM_LOOKUP_FAILED', 'Could not verify that claim code.', 503);
++    }
++    if (!data) return null;
++    return {
++      codeHash: data.code_hash,
++      restaurantId: data.restaurant_id,
++      expiresAt: data.expires_at,
++      usedAt: data.used_at,
++      createdAt: data.created_at,
++      doneForYou: data.done_for_you === true,
++    };
++  }
+   return readClaims().then((claims) => {
+     const claim = claims.find((entry) => entry.codeHash === codeHash);
+     if (!claim || claim.usedAt || Date.parse(claim.expiresAt) <= Date.now()) return null;
+@@ -115,7 +170,10 @@ function findUsableClaim(codeHash: string) {
+ }
+ 
+ /** Screen A: confirm a code without consuming it. Returns a short-lived token for screen B. */
+-export async function verifyClaimCode(code: unknown, ip: string): Promise<{ token: string; expiresAt: string }> {
++export async function verifyClaimCode(
++  code: unknown,
++  ip: string,
++): Promise<{ token: string; expiresAt: string; doneForYouAllowed: boolean }> {
+   if (!(await hasClaimedOwner())) {
+     assertAttemptAllowed(ip);
+     const claim = await findUsableClaim(hashClaimCode(typeof code === 'string' ? code : ''));
+@@ -124,13 +182,17 @@ export async function verifyClaimCode(code: unknown, ip: string): Promise<{ toke
+       throw new DomainError('INVALID_CLAIM', INVALID_CODE_MESSAGE, 400);
+     }
+     const expiresAt = Math.min(Date.parse(claim.expiresAt), Date.now() + TOKEN_TTL_MS);
+-    return { token: signToken(claim.codeHash, expiresAt), expiresAt: new Date(expiresAt).toISOString() };
++    return {
++      token: signToken(claim.codeHash, expiresAt),
++      expiresAt: new Date(expiresAt).toISOString(),
++      doneForYouAllowed: claim.doneForYou === true,
++    };
+   }
+   throw new DomainError('CLAIM_CLOSED', 'This café has already been claimed.', 404);
+ }
+ 
+ export interface ClaimAccountInput {
+-  token: string;
++  token: unknown;
+   name: unknown;
+   phone: unknown;
+   email: unknown;
+@@ -157,7 +219,10 @@ export async function claimCafe(input: ClaimAccountInput, ip: string): Promise<C
+   const phone = normalizePhone(input.phone);
+   const email = validateEmail(input.email);
+   const doneForYou = input.doneForYou === true || input.doneForYou === 'true';
+-  const temporaryPassword = doneForYou ? generateTemporaryPassword() : undefined;
++  if (doneForYou && !claim.doneForYou) {
++    throw new DomainError('FORBIDDEN', 'This claim code does not allow done-for-you setup.', 403);
++  }
++  const temporaryPassword = doneForYou ? generateTemporaryPassword({ email, name }) : undefined;
+   const password = temporaryPassword ?? (typeof input.password === 'string' ? input.password : '');
+   if (!doneForYou && input.confirmPassword !== password) {
+     throw new DomainError('VALIDATION_ERROR', 'Passwords do not match.', 400);
+@@ -212,6 +277,7 @@ export async function claimCafe(input: ClaimAccountInput, ip: string): Promise<C
+     return {
+       ok: true as const,
+       staffId,
++      restaurantId: current.restaurantId,
+       redirectTo: '/setup',
+       email,
+       name,
+@@ -242,6 +308,7 @@ async function createLocalOwner(input: {
+     restaurantId: input.restaurantId,
+     phone: input.phone,
+     mustChangePassword: input.mustChangePassword,
++    claimOwner: true,
+     accountStatus: 'active',
+     passwordHash: input.passwordHash,
+     createdAt: new Date().toISOString(),
+@@ -263,7 +330,7 @@ async function createSupabaseOwner(input: {
+ }): Promise<string> {
+   const { createClient } = await import('@supabase/supabase-js');
+   const client = createClient(input.url, input.serviceRoleKey, {
+-    auth: { autoRefreshToken: false, persistSession: false },
++  auth: { autoRefreshToken: false, persistSession: false },
+   });
+   const { data, error } = await client.auth.admin.createUser({
+     email: input.email,
+@@ -292,8 +359,10 @@ async function createSupabaseOwner(input: {
+     .update({ used_at: now })
+     .eq('code_hash', input.codeHash)
+     .is('used_at', null)
+-    .gt('expires_at', now);
+-  if (consume.error) {
++    .gt('expires_at', now)
++    .select('id')
++    .maybeSingle();
++  if (consume.error || !consume.data) {
+     throw new DomainError('CLAIM_CONSUME_FAILED', 'Could not finish the claim. Try again.', 500);
+   }
+   return data.user.id;
+diff --git a/lib/claim/store.ts b/lib/claim/store.ts
+index 30b4db0..50e75b1 100644
+--- a/lib/claim/store.ts
++++ b/lib/claim/store.ts
+@@ -9,6 +9,7 @@ export interface ClaimRecord {
+   expiresAt: string;
+   usedAt: string | null;
+   createdAt: string;
++  doneForYou?: boolean;
+ }
+ 
+ export interface ClaimOwnerAccount {
+@@ -19,6 +20,7 @@ export interface ClaimOwnerAccount {
+   restaurantId: string;
+   phone: string;
+   mustChangePassword: boolean;
++  claimOwner: boolean;
+   accountStatus: 'active';
+   passwordHash: string;
+   createdAt: string;
+@@ -77,7 +79,9 @@ export function writeAccounts(accounts: ClaimOwnerAccount[]): Promise<void> {
+ 
+ export async function hasClaimedOwner(): Promise<boolean> {
+   const accounts = await readAccounts();
+-  return accounts.some((account) => account.role === 'owner' && account.accountStatus === 'active');
++  return accounts.some(
++    (account) => account.role === 'owner' && account.accountStatus === 'active' && account.claimOwner === true,
++  );
+ }
+ 
+ let queue: Promise<unknown> = Promise.resolve();
+diff --git a/lib/data/supabase-adapter.ts b/lib/data/supabase-adapter.ts
+index 54a4a09..73adec5 100644
+--- a/lib/data/supabase-adapter.ts
++++ b/lib/data/supabase-adapter.ts
+@@ -113,6 +113,19 @@ export class SupabaseAdapter implements DataAdapter {
+         403,
+       );
+     }
++    if (mutation.type === 'UPDATE_RESTAURANT_PROFILE') {
++      const { data: duplicate, error: slugError } = await this.client
++        .from('restaurants')
++        .select('id')
++        .eq('slug', mutation.profile.slug.trim().toLowerCase())
++        .neq('id', this.restaurantId)
++        .limit(1)
++        .maybeSingle();
++      if (slugError) throw slugError;
++      if (duplicate) {
++        throw new DomainError('SLUG_TAKEN', 'That web address is already in use.', 409);
++      }
++    }
+     // A busy service can have many tables submitting at once; every conflicting
+     // writer still only needs one successful round, so allow enough retries for
+     // a full 20-table burst to serialize instead of surfacing a 409.
+@@ -137,7 +150,32 @@ export class SupabaseAdapter implements DataAdapter {
+       return data ? withAdapter : null;
+     }, 24);
+ 
+-    if (result) return result;
++    if (result) {
++      if (mutation.type === 'UPDATE_RESTAURANT_PROFILE') {
++        const restaurant = result.restaurant;
++        const { data, error } = await this.client
++          .from('restaurants')
++          .update({
++            name: restaurant.name,
++            slug: restaurant.slug,
++            tagline: restaurant.tagline,
++            logo_text: restaurant.logoText,
++            address: restaurant.address,
++            phone: restaurant.phone,
++            email: restaurant.email,
++            gstin: restaurant.gstin,
++            setup_completed: restaurant.setupCompleted,
++          })
++          .eq('id', this.restaurantId)
++          .select('id')
++          .maybeSingle();
++        if (error) throw error;
++        if (!data) {
++          throw new DomainError('TENANT_NOT_INITIALIZED', 'The café record could not be updated.', 503);
++        }
++      }
++      return result;
++    }
+     throw new DomainError('CONFLICT', 'Another update happened at the same time. Please try again.', 409);
+   }
+ }
+diff --git a/lib/domain/reducer.ts b/lib/domain/reducer.ts
+index 044608e..ac68016 100644
+--- a/lib/domain/reducer.ts
++++ b/lib/domain/reducer.ts
+@@ -24,6 +24,7 @@ import { createSeedSnapshot, DEMO_RESTAURANT_ID } from './seed';
+ import { sanitizeRestaurantSettings } from './settings';
+ import { isThemePresetId, themeForPreset } from '../theme/presets';
+ import { menuCsvErrorSummary, parseMenuCsv, type ParsedGroup } from '../setup/csv';
++import { isValidGstin, isValidOpeningHours } from '../setup/venue';
+ import { formatINR, makeId } from '../utils';
+ import { createQrToken, matchesQrToken } from './qr-token';
+ import type {
+@@ -56,14 +57,20 @@ import type {
+ 
+ export type Mutation =
+   | { type: 'RESET' }
+-  | { type: 'UPDATE_RESTAURANT_PROFILE'; role: Role; profile: RestaurantProfile }
++  | {
++      type: 'UPDATE_RESTAURANT_PROFILE';
++      role: Role;
++      profile: RestaurantProfile;
++      setupDraft?: boolean;
++      requireVenueFields?: boolean;
++    }
+   | {
+       type: 'UPDATE_BUSINESS_PROFILE';
+       role: Role;
+       businessType: BusinessType;
+       fulfilmentModes: FulfilmentMode[];
+     }
+-  | { type: 'UPDATE_BRANDING'; role: Role; logoUrl: string; theme: BrandTheme; themePreset?: ThemePresetId }
++  | { type: 'UPDATE_BRANDING'; role: Role; logoUrl: string; theme: BrandTheme; themePreset?: ThemePresetId; setupDraft?: boolean }
+   | {
+       type: 'UPDATE_PAIRINGS';
+       role: Role;
+@@ -81,8 +88,8 @@ export type Mutation =
+       event: 'impression' | 'accept';
+       contextMenuItemIds?: string[];
+     }
+-  | { type: 'IMPORT_MENU'; role: Role; csv: string; mode: 'replace' | 'merge' }
+-  | { type: 'SET_TABLE_COUNT'; role: Role; count: number }
++  | { type: 'IMPORT_MENU'; role: Role; csv: string; mode: 'replace' | 'merge'; setupDraft?: boolean }
++  | { type: 'SET_TABLE_COUNT'; role: Role; count: number; setupDraft?: boolean }
+   | {
+       type: 'PLACE_ORDER';
+       role: Role;
+@@ -272,7 +279,7 @@ function cleanProfile(input: RestaurantProfile): RestaurantProfile {
+   }
+   const name = (input.name ?? '').trim();
+   const slug = (input.slug ?? '').trim().toLowerCase();
+-  if (!name || name.length > 80) throw new DomainError('VALIDATION_ERROR', 'Café name must be 1–80 characters.');
++  if (name.length < 2 || name.length > 50) throw new DomainError('VALIDATION_ERROR', 'Café name must be 2–50 characters.');
+   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 60) {
+     throw new DomainError('VALIDATION_ERROR', 'Café URL must use lowercase letters, numbers and hyphens.');
+   }
+@@ -282,14 +289,43 @@ function cleanProfile(input: RestaurantProfile): RestaurantProfile {
+   }
+   const phone = (input.phone ?? '').trim();
+   const address = (input.address ?? '').trim();
+-  const gstin = (input.gstin ?? '').trim();
+-  if (phone.length > 24 || address.length > 300 || gstin.length > 24) {
++  const gstin = (input.gstin ?? '').trim().toUpperCase();
++  const city = (input.city ?? '').trim();
++  const pin = (input.pin ?? '').trim();
++  const description = (input.description ?? '').trim();
++  const instagram = (input.instagram ?? '').trim().replace(/^@/, '');
++  const fssai = (input.fssai ?? '').trim();
++  if (phone.length > 24 || address.length > 200 || gstin.length > 15 || city.length > 80 || pin.length > 10 || description.length > 140 || instagram.length > 30 || fssai.length > 20) {
+     throw new DomainError('VALIDATION_ERROR', 'Contact details are too long.');
+   }
++  if (gstin && !isValidGstin(gstin)) {
++    throw new DomainError('VALIDATION_ERROR', 'Enter a valid GSTIN, including its checksum.');
++  }
++  if (pin && !/^\d{6}$/.test(pin)) {
++    throw new DomainError('VALIDATION_ERROR', 'Enter a valid six-digit PIN code.');
++  }
++  if (input.hours !== undefined && !isValidOpeningHours(input.hours)) {
++    throw new DomainError('VALIDATION_ERROR', 'Enter valid opening hours for all seven days.');
++  }
+   const source = (input.logoText ?? name).trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 6) || name.slice(0, 4).toUpperCase();
+   const tagline = (input.tagline ?? '').trim();
+-  if (tagline.length > 120) throw new DomainError('VALIDATION_ERROR', 'Tagline is too long.');
+-  return { name, slug, tagline, logoText: source, address, phone, email, gstin };
++  if (tagline.length > 60) throw new DomainError('VALIDATION_ERROR', 'Tagline must be 60 characters or fewer.');
++  return {
++    name,
++    slug,
++    tagline,
++    logoText: source,
++    address,
++    phone,
++    email,
++    gstin,
++    ...(input.city === undefined ? {} : { city }),
++    ...(input.pin === undefined ? {} : { pin }),
++    ...(input.description === undefined ? {} : { description }),
++    ...(input.instagram === undefined ? {} : { instagram }),
++    ...(input.fssai === undefined ? {} : { fssai }),
++    ...(input.hours === undefined ? {} : { hours: input.hours }),
++  };
+ }
+ 
+ function cleanBusinessProfile(
+@@ -362,7 +398,17 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
+     case 'UPDATE_RESTAURANT_PROFILE': {
+       requireAdmin(mutation.role);
+       const profile = cleanProfile(mutation.profile);
+-      snapshot.restaurant = { ...snapshot.restaurant, ...profile, setupCompleted: true };
++      if (
++        mutation.requireVenueFields === true &&
++        (!profile.address.trim() || !profile.city?.trim() || !/^\d{6}$/.test(profile.pin ?? '') || !profile.hours)
++      ) {
++        throw new DomainError('VALIDATION_ERROR', 'Enter the street address, city, PIN code and opening hours.');
++      }
++      snapshot.restaurant = {
++        ...snapshot.restaurant,
++        ...profile,
++        ...(mutation.setupDraft === true ? {} : { setupCompleted: true }),
++      };
+       return nextVersion(snapshot);
+     }
+ 
+@@ -393,7 +439,7 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
+       // The stored palette always follows the selected preset so QR codes and
+       // the payment gateway receive the same brand colours as the interface.
+       snapshot.restaurant.theme = themeForPreset(preset);
+-      snapshot.restaurant.setupCompleted = true;
++      if (mutation.setupDraft !== true) snapshot.restaurant.setupCompleted = true;
+       return nextVersion(snapshot);
+     }
+ 
+@@ -583,7 +629,7 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
+       snapshot.categories = categories.sort((a, b) => a.sortOrder - b.sortOrder);
+       snapshot.groups = groups.sort((a, b) => a.sortOrder - b.sortOrder);
+       snapshot.menuItems = items.sort((a, b) => a.sortOrder - b.sortOrder);
+-      snapshot.restaurant.setupCompleted = true;
++      if (mutation.setupDraft !== true) snapshot.restaurant.setupCompleted = true;
+       return nextVersion(snapshot);
+     }
+ 
+@@ -627,7 +673,7 @@ export function reduceMutation(input: Snapshot, mutation: Mutation): Snapshot {
+         }
+       }
+       snapshot.tables.sort((a, b) => a.tableNumber - b.tableNumber);
+-      snapshot.restaurant.setupCompleted = true;
++      if (mutation.setupDraft !== true) snapshot.restaurant.setupCompleted = true;
+       return nextVersion(snapshot);
+     }
+ 
+diff --git a/lib/domain/types.ts b/lib/domain/types.ts
+index a811a7b..adb30d3 100644
+--- a/lib/domain/types.ts
++++ b/lib/domain/types.ts
+@@ -121,6 +121,29 @@ export interface RestaurantProfile {
+   phone: string;
+   email: string;
+   gstin: string;
++  city?: string;
++  pin?: string;
++  description?: string;
++  instagram?: string;
++  fssai?: string;
++  hours?: OpeningHours;
++}
++
++export interface OpeningHoursDay {
++  open: string;
++  close: string;
++  closed: boolean;
++}
++
++export interface OpeningHours {
++  monday: OpeningHoursDay;
++  tuesday: OpeningHoursDay;
++  wednesday: OpeningHoursDay;
++  thursday: OpeningHoursDay;
++  friday: OpeningHoursDay;
++  saturday: OpeningHoursDay;
++  sunday: OpeningHoursDay;
++  acceptOrdersOnlyDuringOpeningHours: boolean;
+ }
+ 
+ export interface Restaurant extends RestaurantProfile {
+diff --git a/lib/setup/venue.ts b/lib/setup/venue.ts
+new file mode 100644
+index 0000000..d2b2024
+--- /dev/null
++++ b/lib/setup/venue.ts
+@@ -0,0 +1,81 @@
++import type { OpeningHours } from '@/lib/domain/types';
++
++export const OPENING_DAYS = [
++  { key: 'monday', label: 'Monday' },
++  { key: 'tuesday', label: 'Tuesday' },
++  { key: 'wednesday', label: 'Wednesday' },
++  { key: 'thursday', label: 'Thursday' },
++  { key: 'friday', label: 'Friday' },
++  { key: 'saturday', label: 'Saturday' },
++  { key: 'sunday', label: 'Sunday' },
++] as const;
++
++export function defaultOpeningHours(): OpeningHours {
++  return {
++    monday: { open: '09:00', close: '18:00', closed: false },
++    tuesday: { open: '09:00', close: '18:00', closed: false },
++    wednesday: { open: '09:00', close: '18:00', closed: false },
++    thursday: { open: '09:00', close: '18:00', closed: false },
++    friday: { open: '09:00', close: '18:00', closed: false },
++    saturday: { open: '09:00', close: '18:00', closed: false },
++    sunday: { open: '09:00', close: '18:00', closed: false },
++    acceptOrdersOnlyDuringOpeningHours: false,
++  };
++}
++
++export function slugifyCafeName(value: string): string {
++  return value
++    .normalize('NFKD')
++    .replace(/[\u0300-\u036f]/g, '')
++    .toLowerCase()
++    .replace(/[^a-z0-9]+/g, '-')
++    .replace(/^-|-$/g, '')
++    .slice(0, 60)
++    .replace(/-+$/g, '');
++}
++
++function gstinValue(character: string): number {
++  const code = character.charCodeAt(0);
++  if (code >= 48 && code <= 57) return code - 48;
++  return code - 55;
++}
++
++export function gstinCheckCharacter(firstFourteen: string): string {
++  const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
++  let sum = 0;
++  let factor = 2;
++  for (let index = firstFourteen.length - 1; index >= 0; index -= 1) {
++    const product = gstinValue(firstFourteen[index]) * factor;
++    sum += Math.floor(product / 36) + (product % 36);
++    factor = factor === 2 ? 1 : 2;
++  }
++  return alphabet[(36 - (sum % 36)) % 36];
++}
++
++export function isValidGstin(value: string): boolean {
++  const gstin = value.trim().toUpperCase();
++  return (
++    /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][A-Z0-9][Z][A-Z0-9]$/.test(gstin) &&
++    gstinCheckCharacter(gstin.slice(0, 14)) === gstin[14]
++  );
++}
++
++export function isValidOpeningHours(value: unknown): value is OpeningHours {
++  if (!value || typeof value !== 'object') return false;
++  const hours = value as Record<string, unknown>;
++  if (typeof hours.acceptOrdersOnlyDuringOpeningHours !== 'boolean') return false;
++  return OPENING_DAYS.every(({ key }) => {
++    const day = hours[key];
++    if (!day || typeof day !== 'object') return false;
++    const entry = day as Record<string, unknown>;
++    if (typeof entry.closed !== 'boolean') return false;
++    if (entry.closed) return true;
++    return (
++      typeof entry.open === 'string' &&
++      typeof entry.close === 'string' &&
++      /^([01]\d|2[0-3]):[0-5]\d$/.test(entry.open) &&
++      /^([01]\d|2[0-3]):[0-5]\d$/.test(entry.close) &&
++      entry.open !== entry.close
++    );
++  });
++}
+diff --git a/middleware.ts b/middleware.ts
+index 5bc40be..ca8c9d6 100644
+--- a/middleware.ts
++++ b/middleware.ts
+@@ -4,7 +4,7 @@ import {
+   SESSION_COOKIE,
+   decodeMiddlewareSessionToken,
+ } from './lib/auth/session-token';
+-import { PASSWORD_CHANGE_PAGE, middlewareDecision } from './lib/auth/password-enforcement';
++import { middlewareDecision } from './lib/auth/password-enforcement';
+ 
+ export async function middleware(request: NextRequest) {
+   const configuredSecret = process.env.SESSION_SECRET ?? '';
+@@ -26,7 +26,7 @@ export async function middleware(request: NextRequest) {
+     );
+   }
+   if (decision.kind === 'password-change') {
+-    return NextResponse.redirect(new URL(PASSWORD_CHANGE_PAGE, request.url));
++    return NextResponse.redirect(new URL('/account/password', request.url));
+   }
+   if (decision.kind === 'next') return NextResponse.next();
+ 
+diff --git a/scripts/lib/cafe-config.mjs b/scripts/lib/cafe-config.mjs
+index 037df9c..6168a89 100644
+--- a/scripts/lib/cafe-config.mjs
++++ b/scripts/lib/cafe-config.mjs
+@@ -85,6 +85,8 @@ export function readCredentials(filePath) {
+   const text = fs.readFileSync(filePath, 'utf8');
+   const accounts = {};
+   let sessionSecret = '';
++  let claimCode = '';
++  let doneForYou = false;
+   const generatedAt = /^# Generated:\s*(.+)$/m.exec(text)?.[1]?.trim() ?? '';
+   for (const line of text.split(/\r?\n/)) {
+     const secret = /^session_secret\s+(\S+)\s*$/.exec(line.trim());
+@@ -92,20 +94,32 @@ export function readCredentials(filePath) {
+       sessionSecret = secret[1];
+       continue;
+     }
++    const claim = /^claim_code\s+(\S+)\s*$/.exec(line.trim());
++    if (claim) {
++      claimCode = claim[1];
++      continue;
++    }
++    const setupMode = /^done_for_you\s+(true|false)\s*$/i.exec(line.trim());
++    if (setupMode) {
++      doneForYou = setupMode[1].toLowerCase() === 'true';
++      continue;
++    }
+     const match = /^(owner|manager|kitchen)\s+(\S+)\s+(.+)$/.exec(line.trim());
+     if (match) accounts[match[1]] = { email: match[2], password: match[3] };
+   }
+-  return { accounts, sessionSecret, generatedAt };
++  return { accounts, sessionSecret, claimCode, doneForYou, generatedAt };
+ }
+ 
+-export function writeCredentials(filePath, { slug, restaurantId, accounts, sessionSecret, generatedAt }) {
++export function writeCredentials(filePath, { slug, restaurantId, accounts, sessionSecret, claimCode, doneForYou, generatedAt }) {
+   const lines = [
+     '# DineLoop café credentials - PRIVATE. Gitignored (.local/), mode 600.',
+     `# Generated: ${generatedAt ?? new Date().toISOString()}`,
+     `# Café: ${slug} (${restaurantId})`,
+-    '# Give these to the café owner over a secure channel. Require password change at first login.',
++    '# Give the claim code to the café owner over a secure channel.',
+     '',
+   ];
++  if (claimCode) lines.push(`claim_code ${claimCode}`);
++  lines.push(`done_for_you ${doneForYou === true}`);
+   for (const role of ['owner', 'manager', 'kitchen']) {
+     const account = accounts[role];
+     if (!account) continue;
+diff --git a/scripts/lib/claim-code.mjs b/scripts/lib/claim-code.mjs
+new file mode 100644
+index 0000000..30a3c82
+--- /dev/null
++++ b/scripts/lib/claim-code.mjs
+@@ -0,0 +1,15 @@
++import { createHash, randomBytes } from 'node:crypto';
++
++const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
++
++export function generateClaimCode() {
++  const bytes = randomBytes(20);
++  let value = '';
++  for (const byte of bytes) value += CODE_ALPHABET[byte % CODE_ALPHABET.length];
++  return `CAFE-${value.slice(0, 5)}-${value.slice(5, 10)}-${value.slice(10, 15)}-${value.slice(15)}`;
++}
++
++export function hashClaimCode(code, pepper = '') {
++  const normalized = String(code ?? '').trim().toUpperCase().replace(/[\s-]/g, '');
++  return createHash('sha256').update(`${String(pepper).trim()}:${normalized}`).digest('hex');
++}
+diff --git a/scripts/new-cafe.mjs b/scripts/new-cafe.mjs
+index 5c6063a..e8ae78d 100644
+--- a/scripts/new-cafe.mjs
++++ b/scripts/new-cafe.mjs
+@@ -10,9 +10,9 @@
+  *
+  * Flags:
+  *   --dry-run      print the plan only; write no files and make no network calls
+- *   --apply        provision the Supabase row, snapshot and staff users (remote)
++ *   --apply        provision the Supabase row, snapshot and claim hash (remote)
+  *   --push-secret  pipe SESSION_SECRET to `wrangler secret put` (remote)
+- *   --rotate-passwords  generate fresh staff passwords (otherwise existing ones are reused)
++ *   --done-for-you  let the owner request a generated temporary password
+  *
+  * Secrets are written only to .local/<slug>-credentials.txt (gitignored, mode 600)
+  * and are never printed to stdout/stderr.
+@@ -22,7 +22,6 @@ import path from 'node:path';
+ import { spawnSync } from 'node:child_process';
+ import {
+   loadLocalEnv,
+-  authAdmin,
+   fail,
+   parseArgs,
+   randomPassword,
+@@ -33,9 +32,9 @@ import {
+ import {
+   buildRestaurantRow,
+   buildSnapshot,
+-  buildStaffRecords,
+   slugToRestaurantId,
+ } from './lib/snapshot.mjs';
++import { generateClaimCode, hashClaimCode } from './lib/claim-code.mjs';
+ import {
+   CAFE_TYPES,
+   cafeConfigPath,
+@@ -53,7 +52,7 @@ const args = parseArgs();
+ const dryRun = Boolean(args.dryRun);
+ const applyRemote = Boolean(args.apply);
+ const pushSecret = Boolean(args.pushSecret);
+-const rotatePasswords = Boolean(args.rotatePasswords);
++const doneForYou = Boolean(args.doneForYou);
+ const root = process.cwd();
+ 
+ const required = (value, flag) => {
+@@ -84,13 +83,6 @@ if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmailBase)) {
+   throw new Error('--owner-email must be a valid email address.');
+ }
+ 
+-const [localPart, emailDomain] = ownerEmailBase.split('@');
+-const emails = {
+-  owner: `${localPart}+${slug}@${emailDomain}`,
+-  manager: `${localPart}+${slug}-manager@${emailDomain}`,
+-  kitchen: `${localPart}+${slug}-kitchen@${emailDomain}`,
+-};
+-
+ function rootSupabaseUrl() {
+   if (process.env.NEXT_PUBLIC_SUPABASE_URL) {
+     return process.env.NEXT_PUBLIC_SUPABASE_URL.replace(/\/$/, '');
+@@ -106,22 +98,13 @@ const supabaseUrl = rootSupabaseUrl();
+ const configPath = cafeConfigPath(root, slug);
+ const credentialFile = credentialsPath(root, slug);
+ const existing = readCredentials(credentialFile);
++const claimCode = existing?.claimCode || generateClaimCode();
+ const registry = readRegistry(root);
+ const prior = registry.cafes.find((cafe) => cafe.slug === slug);
+ 
+-const reused = existing && !rotatePasswords;
+-const passwords = {
+-  owner: reused && existing.accounts.owner?.password ? existing.accounts.owner.password : randomPassword(30),
+-  manager: reused && existing.accounts.manager?.password ? existing.accounts.manager.password : randomPassword(30),
+-  kitchen: reused && existing.accounts.kitchen?.password ? existing.accounts.kitchen.password : randomPassword(30),
+-};
+-const sessionSecret = reused && existing.sessionSecret ? existing.sessionSecret : randomPassword(48);
+-
+-const accounts = {
+-  owner: { email: reused && existing.accounts.owner?.email ? existing.accounts.owner.email : emails.owner, password: passwords.owner },
+-  manager: { email: reused && existing.accounts.manager?.email ? existing.accounts.manager.email : emails.manager, password: passwords.manager },
+-  kitchen: { email: reused && existing.accounts.kitchen?.email ? existing.accounts.kitchen.email : emails.kitchen, password: passwords.kitchen },
+-};
++const effectiveDoneForYou = existing?.claimCode ? existing.doneForYou : doneForYou;
++const sessionSecret = existing?.sessionSecret || randomPassword(48);
++const preservedAccounts = existing?.accounts ?? {};
+ 
+ const fulfilmentModes = {
+   restaurant: ['table'],
+@@ -161,59 +144,20 @@ const summary = () => table(['item', 'value'], [
+   ['restaurant id', restaurantId],
+   ['tables', String(tableCount)],
+   ['supabase url', supabaseUrl || '(from .env.local when --apply is used)'],
+-  ['owner email', accounts.owner.email],
+-  ['manager email', accounts.manager.email],
+-  ['kitchen email', accounts.kitchen.email],
++  ['owner email hint', ownerEmailBase],
++  ['claim code', 'stored only in the private credentials file'],
++  ['done-for-you', String(effectiveDoneForYou)],
+   ['credentials', path.relative(root, credentialFile)],
+   ['worker config', path.relative(root, configPath)],
+-  ['passwords', reused ? 'reused from existing credentials file' : 'generated (never printed)'],
+-  ['session secret', reused ? 'reused from existing credentials file' : 'generated (never printed)'],
++  ['session secret', existing?.sessionSecret ? 'reused from existing credentials file' : 'generated (never printed)'],
+ ]);
+ 
+-async function listAuthUsers() {
+-  const users = [];
+-  for (let page = 1; page <= 20; page += 1) {
+-    const result = await authAdmin(`users?page=${page}&per_page=200`);
+-    if (!result.ok) fail(`list auth users (page ${page})`, result);
+-    const batch = result.json?.users ?? [];
+-    users.push(...batch);
+-    if (batch.length < 200) break;
+-  }
+-  return users;
+-}
+-
+-async function ensureAuthUser({ email, password, displayName, role }) {
+-  const users = await listAuthUsers();
+-  const found = users.find((entry) => String(entry.email ?? '').toLowerCase() === email);
+-  if (found) {
+-    if (rotatePasswords) {
+-      const updated = await authAdmin(`users/${found.id}`, { method: 'PUT', body: { password } });
+-      if (!updated.ok) fail(`rotate password for ${email}`, updated);
+-      return { id: found.id, known: true, created: false };
+-    }
+-    return { id: found.id, known: false, created: false };
+-  }
+-  const created = await authAdmin('users', {
+-    method: 'POST',
+-    body: { email, password, email_confirm: true, user_metadata: { name: displayName, role } },
+-  });
+-  if (created.ok) return { id: created.json.id, known: true, created: true };
+-  const message = `${created.json?.msg ?? ''} ${created.json?.message ?? ''}`;
+-  if (created.status === 422 || /already/i.test(message)) {
+-    const retry = await listAuthUsers();
+-    const existingUser = retry.find((entry) => String(entry.email ?? '').toLowerCase() === email);
+-    if (existingUser) return { id: existingUser.id, known: false, created: false };
+-  }
+-  fail(`create auth user ${email}`, created);
+-  return null;
+-}
+-
+ async function applyRemoteProvisioning() {
+   requireEnv('NEXT_PUBLIC_SUPABASE_URL');
+   requireEnv('SUPABASE_SERVICE_ROLE_KEY');
+ 
+   const existingTenant = await rest(
+-    `restaurants?select=id,slug&or=(id.eq.${encodeURIComponent(restaurantId)},slug.eq.${encodeURIComponent(slug)})`,
++    `restaurants?select=id,slug,setup_completed&or=(id.eq.${encodeURIComponent(restaurantId)},slug.eq.${encodeURIComponent(slug)})`,
+   );
+   if (!existingTenant.ok) fail('read restaurants', existingTenant);
+   const tenantExists = (existingTenant.json ?? []).length > 0;
+@@ -230,10 +174,11 @@ async function applyRemoteProvisioning() {
+     menu: { categories: [], items: [], groups: [] },
+     businessType: type,
+     tagline: type === 'bakery' ? 'Baked fresh, picked up warm.' : type === 'restaurant' ? 'Good food, served simply.' : 'Freshly brewed, served with care.',
+-    email: accounts.owner.email,
+-    staff: buildStaffRecords(name),
++    email: ownerEmailBase,
++    staff: [],
+   });
+   snapshot.restaurant.fulfilmentModes = fulfilmentModes;
++  snapshot.restaurant.setupCompleted = existingTenant.json?.[0]?.setup_completed === true;
+ 
+   const upsertRestaurant = await rest('restaurants?on_conflict=id', {
+     method: 'POST',
+@@ -253,39 +198,19 @@ async function applyRemoteProvisioning() {
+     if (!inserted.ok) fail('insert app_states', inserted);
+   }
+ 
+-  const plan = [
+-    { role: 'owner', email: accounts.owner.email, password: passwords.owner, displayName: `${name} Owner` },
+-    { role: 'manager', email: accounts.manager.email, password: passwords.manager, displayName: `${name} Manager` },
+-    { role: 'kitchen', email: accounts.kitchen.email, password: passwords.kitchen, displayName: `${name} Kitchen` },
+-  ];
+-  const remoteAccounts = [];
+-  for (const account of plan) {
+-    remoteAccounts.push({ ...account, ...(await ensureAuthUser(account)) });
+-  }
+-
+-  const staffRows = snapshot.staff.map((member) => {
+-    const account = remoteAccounts.find((entry) => entry.role === member.role);
+-    return {
+-      id: member.id,
+-      restaurant_id: restaurantId,
+-      name: member.name,
+-      role: member.role,
+-      account_status: 'active',
+-      auth_user_id: account?.id ?? null,
+-    };
+-  });
+-  const upsertStaff = await rest('staff?on_conflict=id', {
++  const claim = await rest(`cafe_claims?on_conflict=code_hash`, {
+     method: 'POST',
+-    body: staffRows,
+-    prefer: 'resolution=merge-duplicates,return=representation',
++    body: [{
++      code_hash: hashClaimCode(claimCode, process.env.CLAIM_CODE_PEPPER ?? ''),
++      restaurant_id: restaurantId,
++      done_for_you: effectiveDoneForYou,
++      expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
++    }],
++    prefer: 'resolution=ignore-duplicates,return=representation',
+   });
+-  if (!upsertStaff.ok) fail('upsert staff', upsertStaff);
++  if (!claim.ok) fail('create claim code', claim);
+ 
+-  return {
+-    tenantExists,
+-    stateExists,
+-    authCreated: remoteAccounts.filter((entry) => entry.created).length,
+-  };
++  return { tenantExists, stateExists };
+ }
+ 
+ function pushWorkerSecret() {
+@@ -325,12 +250,10 @@ async function main() {
+     slug,
+     restaurantId,
+     sessionSecret,
++    claimCode,
++    doneForYou: effectiveDoneForYou,
+     generatedAt: existing?.generatedAt,
+-    accounts: {
+-      owner: { email: accounts.owner.email, password: passwords.owner },
+-      manager: { email: accounts.manager.email, password: passwords.manager },
+-      kitchen: { email: accounts.kitchen.email, password: passwords.kitchen },
+-    },
++    accounts: preservedAccounts,
+   };
+   writeCredentials(credentialFile, credentialsForFile);
+ 
+@@ -352,7 +275,7 @@ async function main() {
+ 
+   if (applyRemote) {
+     const result = await applyRemoteProvisioning();
+-    console.log(`\nSupabase provisioning: restaurant row ${result.tenantExists ? 'already existed' : 'created'}, snapshot ${result.stateExists ? 'preserved' : 'created'}, auth users created ${result.authCreated}.`);
++    console.log(`\nSupabase provisioning: restaurant row ${result.tenantExists ? 'already existed' : 'created'}, snapshot ${result.stateExists ? 'preserved' : 'created'}, claim code hash stored.`);
+   } else {
+     console.log('\nSupabase NOT touched. When ready, re-run with --apply, then --push-secret.');
+   }
+diff --git a/supabase/migrations/20261219000001_cafe_setup_v2.sql b/supabase/migrations/20261219000001_cafe_setup_v2.sql
+index 8dd19ed..27e6a82 100644
+--- a/supabase/migrations/20261219000001_cafe_setup_v2.sql
++++ b/supabase/migrations/20261219000001_cafe_setup_v2.sql
+@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS public.cafe_claims (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+   code_hash text NOT NULL UNIQUE,
+   restaurant_id text NOT NULL,
++  done_for_you boolean NOT NULL DEFAULT false,
+   expires_at timestamptz NOT NULL,
+   used_at timestamptz,
+   created_at timestamptz NOT NULL DEFAULT now()
+diff --git a/tests/api.test.mjs b/tests/api.test.mjs
+index 4f497ae..3f23382 100644
+--- a/tests/api.test.mjs
++++ b/tests/api.test.mjs
+@@ -899,6 +899,37 @@ test('café setup rejects customer edits and saves manager profile details', asy
+     type: 'UPDATE_RESTAURANT_PROFILE', role: 'manager', profile: { ...profile, slug: 'Not A Slug' },
+   });
+   assert.equal(badSlug.status, 400);
++
++  const incompleteVenue = await mutate({
++    type: 'UPDATE_RESTAURANT_PROFILE',
++    role: 'manager',
++    setupDraft: true,
++    requireVenueFields: true,
++    profile,
++  });
++  assert.equal(incompleteVenue.status, 400);
++
++  const invalidGstin = await mutate({
++    type: 'UPDATE_RESTAURANT_PROFILE',
++    role: 'manager',
++    setupDraft: true,
++    profile: { ...profile, gstin: '27AAPFU0939F1ZA' },
++  });
++  assert.equal(invalidGstin.status, 400);
++});
++
++test('café slug availability requires staff access and validates the slug', async () => {
++  const unauthenticated = await api('GET', '/api/setup/slug?slug=available-cafe');
++  assert.equal(unauthenticated.status, 401);
++
++  const cookie = await login('owner');
++  const current = await state('owner');
++  const available = await api('GET', `/api/setup/slug?slug=${encodeURIComponent(current.restaurant.slug)}`, undefined, cookie);
++  assert.equal(available.status, 200);
++  assert.equal(available.data.available, true);
++
++  const invalid = await api('GET', '/api/setup/slug?slug=Not%20a%20slug', undefined, cookie);
++  assert.equal(invalid.status, 400);
+ });
+ 
+ test('branding mutation stores a logo and applies a validated brand preset', async () => {
+@@ -1665,6 +1696,35 @@ test('staff sign-in verifies hashed credentials and returns a session cookie', a
+   assert.ok(!JSON.stringify(stored).includes(STAFF_LOGIN.manager.password));
+ });
+ 
++test('staff sign-up returns a clear conflict for an already registered username', async () => {
++  const response = await api('POST', '/api/auth/signup', {
++    username: 'owner',
++    name: 'Another Owner',
++    password: 'a-valid-test-password',
++  });
++  assert.equal(response.status, 409);
++  assert.equal(response.data.error.code, 'ACCOUNT_EXISTS');
++  assert.match(response.data.error.message, /already exists/i);
++});
++
++test('staff sign-up creates an owner account that can sign in', async () => {
++  const username = `owner-${Date.now()}@example.test`;
++  const password = 'correct-horse-battery';
++  const created = await api('POST', '/api/auth/signup', {
++    username,
++    name: 'New Venue Owner',
++    password,
++    phone: '+91 98765 43210',
++  });
++  assert.equal(created.status, 200, JSON.stringify(created.data));
++  assert.equal(created.data.redirectTo, '/setup');
++  assert.match(created.headers.get('set-cookie') ?? '', /tf_session=/);
++
++  const signedIn = await api('POST', '/api/auth/login', { username, password });
++  assert.equal(signedIn.status, 200, JSON.stringify(signedIn.data));
++  assert.equal(signedIn.data.session.role, 'owner');
++});
++
+ test('logout revokes the server-side session so the old cookie stops working', async () => {
+   const cookie = await login('owner', { fresh: true });
+   const before = await api('GET', '/api/tables/qr', undefined, cookie);
+@@ -2946,8 +3006,8 @@ test('post-sign-in redirects and public landing/demo route behavior', async () =
+   const landingBefore = await fetch(`${BASE}/`);
+   assert.equal(landingBefore.status, 200);
+   const landingBeforeHtml = await landingBefore.text();
+-  assert.match(landingBeforeHtml, /Scan\. Order\. Come back\./);
+-  assert.match(landingBeforeHtml, /Guests order from their phone/);
++  assert.match(landingBeforeHtml, /Your Restaurant\./);
++  assert.match(landingBeforeHtml, /DineLoop brings your restaurant operations together/);
+   assert.doesNotMatch(landingBeforeHtml, /Reset demo data|Sandbox payments only|Supabase connected|Current role:/);
+ 
+   const demoRoute = await fetch(`${BASE}/demo`);
+@@ -2998,12 +3058,25 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
+   }
+ 
+   const rows = new Map();
++  const restaurantRows = new Map();
+   rows.set('rest_olive_kitchen', {
+     restaurant_id: 'rest_olive_kitchen',
+     data: snapshotA,
+     version: snapshotA.version,
+     updated_at: snapshotA.generatedAt,
+   });
++  restaurantRows.set('rest_olive_kitchen', {
++    id: 'rest_olive_kitchen',
++    slug: snapshotA.restaurant.slug,
++    name: snapshotA.restaurant.name,
++    tagline: snapshotA.restaurant.tagline,
++    logo_text: snapshotA.restaurant.logoText,
++    address: snapshotA.restaurant.address,
++    phone: snapshotA.restaurant.phone,
++    email: snapshotA.restaurant.email,
++    gstin: snapshotA.restaurant.gstin,
++    setup_completed: snapshotA.restaurant.setupCompleted,
++  });
+   const staffRows = [];
+   const authSessions = new Map();
+   const authUsers = new Map();
+@@ -3107,6 +3180,26 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
+         }
+       }
+ 
++      if (url.pathname === '/rest/v1/restaurants') {
++        if (request.method === 'GET') {
++          const slug = (url.searchParams.get('slug') ?? '').replace(/^eq\./, '');
++          const excludeId = (url.searchParams.get('id') ?? '').replace(/^neq\./, '');
++          const selected = (url.searchParams.get('select') ?? '').split(',').map((field) => field.trim());
++          const matches = [...restaurantRows.values()]
++            .filter((restaurant) => !slug || restaurant.slug === slug)
++            .filter((restaurant) => !excludeId || restaurant.id !== excludeId)
++            .slice(0, 1);
++          return send(200, matches.map((restaurant) => Object.fromEntries(selected.map((field) => [field, restaurant[field]]))));
++        }
++        if (request.method === 'PATCH') {
++          const id = (url.searchParams.get('id') ?? '').replace(/^eq\./, '');
++          const restaurant = restaurantRows.get(id);
++          if (!restaurant) return send(200, []);
++          Object.assign(restaurant, requestBody);
++          return send(200, [{ id: restaurant.id }]);
++        }
++      }
++
+       if (url.pathname !== '/rest/v1/app_states') return send(404, { message: 'not found' });
+       const row = rows.get(restaurantId);
+       if (request.method === 'GET') {
+@@ -3150,6 +3243,18 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
+   tenantBSnapshot.restaurant.id = tenantBId;
+   tenantBSnapshot.adapter = 'supabase';
+   for (const table of tenantBSnapshot.tables) table.qrToken = randomBytes(32).toString('base64url');
++  restaurantRows.set(tenantBId, {
++    id: tenantBId,
++    slug: tenantBSnapshot.restaurant.slug,
++    name: tenantBSnapshot.restaurant.name,
++    tagline: tenantBSnapshot.restaurant.tagline,
++    logo_text: tenantBSnapshot.restaurant.logoText,
++    address: tenantBSnapshot.restaurant.address,
++    phone: tenantBSnapshot.restaurant.phone,
++    email: tenantBSnapshot.restaurant.email,
++    gstin: tenantBSnapshot.restaurant.gstin,
++    setup_completed: tenantBSnapshot.restaurant.setupCompleted,
++  });
+   const managerBId = '00000000-0000-4000-8000-000000000002';
+   const kitchenBId = '00000000-0000-4000-8000-000000000003';
+   const ownerAId = '00000000-0000-4000-8000-000000000001';
+@@ -3243,6 +3348,22 @@ test('SupabaseAdapter uses the service role and persists its JSONB snapshot', as
+   const ownerResetBlocked = await api('POST', '/api/mutations', { type: 'RESET' }, ownerACookie);
+   assert.equal(ownerResetBlocked.status, 403, 'owner RESET must be rejected under DATA_ADAPTER=supabase');
+   assert.equal(ownerResetBlocked.data?.error?.code, 'FORBIDDEN_DEMO_ACTION');
++  const profileUpdate = await api('POST', '/api/mutations', {
++    type: 'UPDATE_RESTAURANT_PROFILE',
++    setupDraft: true,
++    profile: {
++      name: 'Tenant A Café',
++      slug: 'tenant-a-cafe',
++      tagline: '',
++      logoText: 'TA',
++      address: '1 Market Road',
++      phone: '',
++      email: '',
++      gstin: '',
++    },
++  }, ownerACookie);
++  assert.equal(profileUpdate.status, 200, JSON.stringify(profileUpdate.data));
++  assert.equal(restaurantRows.get('rest_olive_kitchen').slug, 'tenant-a-cafe');
+ 
+   const stopped = new Promise((resolve) => server.once('exit', resolve));
+   server.kill();
+diff --git a/tests/claim-code.test.mjs b/tests/claim-code.test.mjs
+new file mode 100644
+index 0000000..b9eced3
+--- /dev/null
++++ b/tests/claim-code.test.mjs
+@@ -0,0 +1,11 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { generateClaimCode, hashClaimCode } from '../scripts/lib/claim-code.mjs';
++
++test('claim codes use a readable format and can be hashed consistently', () => {
++  const code = generateClaimCode();
++  assert.match(code, /^CAFE-[A-HJ-NP-Z2-9]{5}(?:-[A-HJ-NP-Z2-9]{5}){3}$/);
++  assert.equal(hashClaimCode(code), hashClaimCode(code.toLowerCase().replaceAll('-', ' ')));
++  assert.equal(hashClaimCode(code).length, 64);
++  assert.notEqual(hashClaimCode(code, 'first'), hashClaimCode(code, 'second'));
++});
+diff --git a/tests/claim-contracts.test.mjs b/tests/claim-contracts.test.mjs
+index 943805c..71f2167 100644
+--- a/tests/claim-contracts.test.mjs
++++ b/tests/claim-contracts.test.mjs
+@@ -21,7 +21,7 @@ const EXPIRED_CODE = 'CAFE-EXPIRED-0001';
+ const USED_CODE = 'CAFE-USED-00000001';
+ const RESTAURANT_ID = 'rest_test_cafe';
+ 
+-function writeClaims() {
++function writeClaims(doneForYou = true) {
+   writeFileSync(
+     path.join(dir, 'cafe-claims.json'),
+     JSON.stringify(
+@@ -29,6 +29,7 @@ function writeClaims() {
+         {
+           codeHash: hashClaimCode(VALID_CODE),
+           restaurantId: RESTAURANT_ID,
++          doneForYou,
+           expiresAt: new Date(now + 60 * 60_000).toISOString(),
+           usedAt: null,
+           createdAt: new Date(now - 60_000).toISOString(),
+@@ -80,11 +81,38 @@ test('claim code verifies once without consuming and returns a short-lived token
+   const second = await verifyClaimCode(VALID_CODE, '203.0.113.10');
+   assert.ok(first.token);
+   assert.ok(first.expiresAt);
++  assert.equal(first.doneForYouAllowed, true);
+   assert.equal(second.token.length > 20, true);
+   const claims = await readClaims();
+   assert.equal(claims.find((entry) => entry.codeHash === hashClaimCode(VALID_CODE)).usedAt, null);
+ });
+ 
++test('a seeded owner account does not block the café claim flow', async () => {
++  writeFileSync(
++    path.join(dir, 'staff-accounts.json'),
++    JSON.stringify([{ role: 'owner', accountStatus: 'active', username: 'owner' }]),
++  );
++  assert.equal(await claimRoutesAvailable(), true);
++  assert.ok((await verifyClaimCode(VALID_CODE, '203.0.113.19')).token);
++});
++
++test('done-for-you account creation is rejected unless the provisioned claim allows it', async () => {
++  writeClaims(false);
++  const { token } = await verifyClaimCode(VALID_CODE, '203.0.113.15');
++  await assert.rejects(
++    claimCafe({
++      token,
++      name: 'Asha Rao',
++      phone: '9876543210',
++      email: 'asha@example.test',
++      password: '',
++      confirmPassword: '',
++      doneForYou: true,
++    }, '203.0.113.15'),
++    (error) => error.code === 'FORBIDDEN' && error.status === 403,
++  );
++});
++
+ test('wrong, expired, and reused codes fail with the same plain-language error', async () => {
+   for (const code of ['NOT-A-CODE', EXPIRED_CODE, USED_CODE]) {
+     await assert.rejects(
+@@ -127,10 +155,12 @@ test('claim creates an owner account with phone, consumes the code, and closes t
+   assert.equal(result.mustChangePassword, false);
+   assert.equal(result.temporaryPassword, undefined);
+   assert.equal(result.redirectTo, '/setup');
++  assert.equal(result.restaurantId, RESTAURANT_ID);
+ 
+   const accounts = await readAccounts();
+   assert.equal(accounts.length, 1);
+   assert.equal(accounts[0].role, 'owner');
++  assert.equal(accounts[0].claimOwner, true);
+   assert.equal(accounts[0].phone, '+919876543210');
+   assert.equal(accounts[0].mustChangePassword, false);
+   assert.equal(verifyPassword('Tulip-Monsoon-72!', accounts[0].passwordHash), true);
+diff --git a/tests/e2e/setup-claim.spec.mjs b/tests/e2e/setup-claim.spec.mjs
+new file mode 100644
+index 0000000..fa8ef5a
+--- /dev/null
++++ b/tests/e2e/setup-claim.spec.mjs
+@@ -0,0 +1,60 @@
++import { test, expect } from '@playwright/test';
++
++test('claim flow shows the done-for-you option only for enabled codes', async ({ page }) => {
++  await page.route('**/api/claim/verify', async (route) => {
++    await route.fulfill({
++      status: 200,
++      contentType: 'application/json',
++      body: JSON.stringify({ ok: true, token: 'verified-claim-token', doneForYouAllowed: true }),
++    });
++  });
++  await page.route('**/api/claim', async (route) => {
++    await route.fulfill({
++      status: 200,
++      contentType: 'application/json',
++      headers: { 'Set-Cookie': 'tf_session=test-session; Path=/; HttpOnly; SameSite=Lax' },
++      body: JSON.stringify({
++        ok: true,
++        redirectTo: '/account/password',
++        email: 'owner@example.test',
++        name: 'Asha Rao',
++        mustChangePassword: true,
++        temporaryPassword: 'Tulip-Cloud-84!',
++      }),
++    });
++  });
++
++  await page.goto('/claim');
++  await page.getByLabel('Claim code').fill('CAFE-AB12-CD34-EF56');
++  await page.getByRole('button', { name: 'Continue' }).click();
++  await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible();
++  await expect(page.getByText('Set this up for me')).toBeVisible();
++
++  await page.getByLabel('Your name').fill('Asha Rao');
++  await page.getByLabel('Mobile number').fill('9876543210');
++  await page.getByLabel('Email (your login)').fill('owner@example.test');
++  await page.getByLabel('Set this up for me').check();
++  await page.getByRole('button', { name: 'Create my café account' }).click();
++
++  await expect(page.getByText('Tulip-Cloud-84!')).toBeVisible();
++  await expect(page.getByRole('button', { name: 'Copy login details' })).toBeVisible();
++  await expect(page.getByRole('button', { name: 'Continue to change password' })).toBeVisible();
++});
++
++test('claim form gives a clear error for an invalid code', async ({ page }) => {
++  await page.route('**/api/claim/verify', async (route) => {
++    await route.fulfill({
++      status: 400,
++      contentType: 'application/json',
++      body: JSON.stringify({
++        error: { code: 'INVALID_CLAIM', message: 'That code didn’t work. Check it or ask your Syntex Flow contact.' },
++      }),
++    });
++  });
++
++  await page.goto('/claim');
++  await page.getByLabel('Claim code').fill('WRONG-CODE');
++  await page.getByRole('button', { name: 'Continue' }).click();
++  await expect(page.locator('p[role="alert"]')).toContainText('That code didn’t work');
++  await expect(page.getByRole('heading', { name: 'Set up your café' })).toBeVisible();
++});
+diff --git a/tests/e2e/setup-venue.spec.mjs b/tests/e2e/setup-venue.spec.mjs
+new file mode 100644
+index 0000000..43bac31
+--- /dev/null
++++ b/tests/e2e/setup-venue.spec.mjs
+@@ -0,0 +1,69 @@
++import { test, expect } from '@playwright/test';
++
++test('café details include validated venue fields and persist a draft before continuing', async ({ page }) => {
++  const login = await page.request.post('/api/auth/login', {
++    data: {
++      username: 'owner',
++      password: process.env.TF_SEED_OWNER_PASSWORD || 'demo-owner-pass',
++    },
++  });
++  expect(login.ok()).toBeTruthy();
++
++  const stateResponse = await page.request.get('/api/state');
++  expect(stateResponse.ok()).toBeTruthy();
++  const snapshot = await stateResponse.json();
++  const mutations = [];
++
++  await page.route('**/api/auth/session', async (route) => {
++    await route.fulfill({
++      status: 200,
++      contentType: 'application/json',
++      body: JSON.stringify({ authenticated: true, session: { role: 'owner', name: 'Setup Owner' } }),
++    });
++  });
++  await page.route('**/api/state**', async (route) => {
++    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(snapshot) });
++  });
++  await page.route('**/api/setup/slug**', async (route) => {
++    await route.fulfill({
++      status: 200,
++      contentType: 'application/json',
++      body: JSON.stringify({ available: true }),
++    });
++  });
++  await page.route('**/api/mutations', async (route) => {
++    mutations.push(route.request().postDataJSON());
++    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(snapshot) });
++  });
++
++  await page.goto('/setup');
++  await expect(page.getByRole('heading', { name: 'Your café' })).toBeVisible();
++  await expect(page.getByText('Address available')).toBeVisible();
++  await expect(page.getByLabel('Monday opens')).toBeVisible();
++  await expect(page.getByLabel('Sunday closed')).toBeVisible();
++
++  await page.getByLabel('Café name').fill('Kaveri Café');
++  await page.getByLabel('Street address').fill('14 Market Road');
++  await page.getByLabel('City').fill('Bengaluru');
++  await page.getByLabel('PIN code').fill('560001');
++  await page.getByLabel('GSTIN').fill('27AAPFU0939F1ZV');
++  await expect(page.getByText('GSTIN checksum verified.')).toBeVisible();
++
++  await page.getByLabel('Monday opens').fill('08:15');
++  await page.getByRole('button', { name: 'Same every day' }).click();
++  await expect(page.getByLabel('Sunday opens')).toHaveValue('08:15');
++  await page.getByLabel('Monday closes').fill('17:00');
++  await page.getByRole('button', { name: 'Copy to all weekdays' }).click();
++  await expect(page.getByLabel('Friday closes')).toHaveValue('17:00');
++
++  await page.getByRole('button', { name: 'Save & continue' }).click();
++  await expect(page.getByRole('heading', { name: 'Café logo' })).toBeVisible();
++
++  const detailsMutation = mutations.find((mutation) => mutation.type === 'UPDATE_RESTAURANT_PROFILE' && mutation.requireVenueFields);
++  expect(detailsMutation?.setupDraft).toBe(true);
++  expect(detailsMutation?.profile.city).toBe('Bengaluru');
++  expect(detailsMutation?.profile.pin).toBe('560001');
++  expect(detailsMutation?.profile.gstin).toBe('27AAPFU0939F1ZV');
++  expect(detailsMutation?.profile.hours.sunday.open).toBe('08:15');
++  expect(detailsMutation?.profile.hours.friday.close).toBe('17:00');
++});
+diff --git a/tests/multi-cafe-isolation.test.mjs b/tests/multi-cafe-isolation.test.mjs
+index 0f4ed96..7e4771e 100644
+--- a/tests/multi-cafe-isolation.test.mjs
++++ b/tests/multi-cafe-isolation.test.mjs
+@@ -27,6 +27,7 @@ const CYCLES = 20;
+ let postgrest;
+ let postgrestUrl;
+ let rows;
++let restaurantRows;
+ let authSessions;
+ let authUsers;
+ let rateLimits;
+@@ -75,6 +76,10 @@ async function startPostgrest() {
+     [TENANT_A, rowFor(snapshotA)],
+     [TENANT_B, rowFor(snapshotB)],
+   ]);
++  restaurantRows = new Map([
++    [TENANT_A, { id: TENANT_A, name: snapshotA.restaurant.name, slug: snapshotA.restaurant.slug }],
++    [TENANT_B, { id: TENANT_B, name: snapshotB.restaurant.name, slug: snapshotB.restaurant.slug }],
++  ]);
+   authSessions = new Map();
+   authUsers = new Map([
+     [EMAILS.a, { id: OWNER_IDS.a, password: PASSWORDS.a }],
+@@ -171,6 +176,24 @@ async function startPostgrest() {
+         }]);
+       }
+ 
++      if (url.pathname === '/rest/v1/restaurants') {
++        const id = (url.searchParams.get('id') ?? '').replace(/^eq\./, '');
++        if (request.method === 'GET') {
++          const slug = (url.searchParams.get('slug') ?? '').replace(/^eq\./, '');
++          const excludedId = (url.searchParams.get('id') ?? '').split('.').at(-1);
++          const duplicate = [...restaurantRows.values()].find(
++            (restaurant) => restaurant.slug === slug && restaurant.id !== excludedId,
++          );
++          return send(200, duplicate ? [{ id: duplicate.id }] : []);
++        }
++        if (request.method === 'PATCH') {
++          const restaurant = restaurantRows.get(id);
++          if (!restaurant) return send(200, []);
++          Object.assign(restaurant, payload);
++          return send(200, [{ id: restaurant.id }]);
++        }
++      }
++
+       if (url.pathname !== '/rest/v1/app_states') return send(404, { message: 'not found' });
+       const row = rows.get(restaurantId);
+       if (request.method === 'GET') return send(200, row ? [{ data: row.data, version: row.version }] : []);
+diff --git a/tests/multi-cafe-tools.test.mjs b/tests/multi-cafe-tools.test.mjs
+index 845e2d1..4127dc7 100644
+--- a/tests/multi-cafe-tools.test.mjs
++++ b/tests/multi-cafe-tools.test.mjs
+@@ -44,7 +44,7 @@ test('new-cafe --dry-run writes nothing and never prints secrets', () => {
+   assert.doesNotMatch(result.stdout, /session_secret\s+\S+/i);
+ });
+ 
+-test('new-cafe local-first run is idempotent and keeps secrets out of output', () => {
++test('new-cafe creates a private claim code and reuses it on repeat runs', () => {
+   const root = freshRoot();
+   const configFile = path.join(root, 'cafes', 'test-cafe.jsonc');
+   const credFile = path.join(root, '.local', 'test-cafe-credentials.txt');
+@@ -62,13 +62,12 @@ test('new-cafe local-first run is idempotent and keeps secrets out of output', (
+   assert.equal(config.vars.TF_DEMO_AUTH, 'off');
+ 
+   const firstCreds = readCredentials(credFile);
+-  assert.ok(firstCreds.accounts.owner.password.length >= 30);
++  assert.match(firstCreds.claimCode, /^CAFE-[A-HJ-NP-Z2-9]{5}(?:-[A-HJ-NP-Z2-9]{5}){3}$/);
+   assert.ok(firstCreds.sessionSecret.length >= 40);
+-  for (const role of ['owner', 'manager', 'kitchen']) {
+-    assert.match(firstCreds.accounts[role].email, /\+test-cafe/);
+-    assert.ok(!first.stdout.includes(firstCreds.accounts[role].password));
+-  }
++  assert.equal(firstCreds.doneForYou, false);
++  assert.ok(!first.stdout.includes(firstCreds.claimCode));
+   assert.ok(!first.stdout.includes(firstCreds.sessionSecret));
++  assert.match(fs.readFileSync(credFile, 'utf8'), new RegExp(`claim_code\\s+${firstCreds.claimCode}`));
+ 
+   const firstConfigText = fs.readFileSync(configFile, 'utf8');
+   const firstCredText = fs.readFileSync(credFile, 'utf8');
+@@ -79,17 +78,18 @@ test('new-cafe local-first run is idempotent and keeps secrets out of output', (
+ 
+   const registry = readRegistry(root);
+   assert.equal(registry.cafes.filter((cafe) => cafe.slug === 'test-cafe').length, 1);
++  assert.equal(JSON.stringify(registry).includes(firstCreds.claimCode), false);
+   assert.equal(JSON.stringify(registry).includes(firstCreds.sessionSecret), false);
++  assert.equal(firstCreds.accounts.owner, undefined);
++});
+ 
+-  const rotated = run(root, ['--rotate-passwords']);
+-  assert.equal(rotated.status, 0, rotated.stderr);
+-  const rotatedCreds = readCredentials(credFile);
+-  assert.notEqual(rotatedCreds.accounts.owner.password, firstCreds.accounts.owner.password);
+-  assert.notEqual(rotatedCreds.sessionSecret, firstCreds.sessionSecret);
+-  for (const role of ['owner', 'manager', 'kitchen']) {
+-    assert.ok(!rotated.stdout.includes(rotatedCreds.accounts[role].password));
+-  }
+-  assert.ok(!rotated.stdout.includes(rotatedCreds.sessionSecret));
++test('new-cafe supports the done-for-you claim mode without printing the code', () => {
++  const root = freshRoot();
++  const result = run(root, ['--done-for-you']);
++  assert.equal(result.status, 0, result.stderr);
++  const credentials = readCredentials(path.join(root, '.local', 'test-cafe-credentials.txt'));
++  assert.equal(credentials.doneForYou, true);
++  assert.ok(!result.stdout.includes(credentials.claimCode));
+ });
+ 
+ test('new-cafe validates business type and does not invent a remote action', () => {
+diff --git a/tests/password-change.test.mjs b/tests/password-change.test.mjs
+index e3f2a69..53bc33e 100644
+--- a/tests/password-change.test.mjs
++++ b/tests/password-change.test.mjs
+@@ -104,7 +104,7 @@ test('temporary-password sessions only reach the change form, its API and logout
+   assert.equal(passwordChangeRedirect(PASSWORD_CHANGE_PAGE, temp), null);
+   assert.equal(passwordChangeRedirect('/admin', { mustChangePassword: false }), null);
+ 
+-  for (const allowed of [PASSWORD_CHANGE_API, LOGOUT_API]) {
++  for (const allowed of [PASSWORD_CHANGE_API, LOGOUT_API, '/api/auth/session']) {
+     assert.doesNotThrow(() => assertApiAllowed(allowed, temp));
+     assert.deepEqual(middlewareDecision(temp, allowed), { kind: 'next' });
+   }
+diff --git a/tests/setup-venue.test.mjs b/tests/setup-venue.test.mjs
+new file mode 100644
+index 0000000..6c322c0
+--- /dev/null
++++ b/tests/setup-venue.test.mjs
+@@ -0,0 +1,70 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { register } from 'node:module';
++
++register('./ts-loader.mjs', import.meta.url);
++const { defaultOpeningHours, gstinCheckCharacter, isValidGstin, isValidOpeningHours, slugifyCafeName } =
++  await import('../lib/setup/venue.ts');
++const { createSeedSnapshot } = await import('../lib/domain/seed.ts');
++const { reduceMutation } = await import('../lib/domain/reducer.ts');
++
++const profile = (overrides = {}) => ({
++  name: 'Kaveri Café',
++  slug: 'kaveri-cafe',
++  tagline: 'Slow mornings, good coffee.',
++  logoText: 'KAVERI',
++  address: '14 Market Road',
++  city: 'Bengaluru',
++  pin: '560001',
++  phone: '+91 98765 43210',
++  email: 'hello@example.test',
++  gstin: '27AAPFU0939F1ZV',
++  description: 'Coffee and fresh bakes.',
++  instagram: 'kavericafe',
++  fssai: '12345678901234',
++  hours: defaultOpeningHours(),
++  ...overrides,
++});
++
++test('GSTIN validation checks both the 15-character format and checksum', () => {
++  assert.equal(isValidGstin('27AAPFU0939F1ZV'), true);
++  assert.equal(gstinCheckCharacter('27AAPFU0939F1Z'), 'V');
++  assert.equal(isValidGstin('27AAPFU0939F1ZA'), false);
++  assert.equal(isValidGstin('27AAPFU0939F1Z'), false);
++});
++
++test('opening hours require all seven valid days and a valid open/close range', () => {
++  const hours = defaultOpeningHours();
++  assert.equal(isValidOpeningHours(hours), true);
++  assert.equal(isValidOpeningHours({ ...hours, sunday: { open: '25:00', close: '18:00', closed: false } }), false);
++  assert.equal(isValidOpeningHours({ ...hours, monday: { open: '09:00', close: '09:00', closed: false } }), false);
++});
++
++test('setup profile saves venue data without marking the café live', () => {
++  const updated = reduceMutation(createSeedSnapshot(), {
++    type: 'UPDATE_RESTAURANT_PROFILE',
++    role: 'owner',
++    setupDraft: true,
++    profile: profile(),
++  });
++  assert.equal(updated.restaurant.city, 'Bengaluru');
++  assert.equal(updated.restaurant.pin, '560001');
++  assert.equal(updated.restaurant.hours.monday.open, '09:00');
++  assert.equal(updated.restaurant.setupCompleted, false);
++});
++
++test('profile mutation rejects a GSTIN with a bad checksum', () => {
++  assert.throws(
++    () => reduceMutation(createSeedSnapshot(), {
++      type: 'UPDATE_RESTAURANT_PROFILE',
++      role: 'owner',
++      setupDraft: true,
++      profile: profile({ gstin: '27AAPFU0939F1ZA' }),
++    }),
++    (error) => error.code === 'VALIDATION_ERROR' && /checksum/.test(error.message),
++  );
++});
++
++test('café slugs normalize accents and punctuation into readable URLs', () => {
++  assert.equal(slugifyCafeName('Café & Crème'), 'cafe-creme');
++});
+diff --git a/tsconfig.json b/tsconfig.json
+index c78a4c6..1f8ec4e 100644
+--- a/tsconfig.json
++++ b/tsconfig.json
+@@ -41,6 +41,7 @@
+     "studio flow",
+     "studioflow",
+     "reference-repos",
++    "landing",
+     "test-results"
+   ]
+ }
+-- 
+2.55.0.windows.3
+

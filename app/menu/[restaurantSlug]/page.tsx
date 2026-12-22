@@ -12,13 +12,13 @@ import { Button } from '@/components/ui/button';
 import { useGuestToken } from '@/lib/guest';
 import { priceCartLine } from '@/lib/domain/rules';
 import type { CartLine, MenuItem } from '@/lib/domain/types';
-import { cn, formatINR } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import { GuestShell } from '@/components/layout/guest-shell';
 
 function MenuContent() {
   const params = useSearchParams();
   const { snapshot, tableNumber, setTableNumber } = useTableFlow();
-  const { lines, addLine, removeLine, setCartScope } = useCart();
+  const { lines, addLine, setCartScope } = useCart();
   const { pushToast } = useToast();
   const guestToken = useGuestToken();
   const [search, setSearch] = useState('');
@@ -322,3 +322,4 @@ export default function MenuPage() {
     </Suspense>
   );
 }
+

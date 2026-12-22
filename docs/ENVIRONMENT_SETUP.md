@@ -1,6 +1,6 @@
 # DineLoop Environment Setup
 
-The complete local toolchain, authentication, payment-sandbox, QR, and migration guide is maintained in [DINELOOP_ENVIRONMENT_SETUP.md](../DINELOOP_ENVIRONMENT_SETUP.md). This page records the production persistence settings and security requirements.
+The complete local toolchain, authentication, payment-sandbox, QR, and migration guide is maintained in [DINELOOP_ENVIRONMENT_SETUP.md](./DINELOOP_ENVIRONMENT_SETUP.md). This page records the production persistence settings and security requirements.
 
 ## Adapter settings
 

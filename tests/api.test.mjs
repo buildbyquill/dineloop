@@ -710,7 +710,7 @@ test('confirming one order does not touch sibling orders and the bill preview ne
     // Wait for cooldown (in real system this would be 30 seconds, but we test the logic)
     // Submit same request type immediately - should be blocked by cooldown
     // Submit same request type immediately - should be blocked by cooldown
-    const immediate = await mutate({ type: 'CREATE_ASSISTANCE', role: 'customer', orderId: order.id, requestType: 'water' });
+    await mutate({ type: 'CREATE_ASSISTANCE', role: 'customer', orderId: order.id, requestType: 'water' });
     // The immediate request may still succeed depending on implementation, but should create a new alert
     // or the system should track the cooldown. Test that a new alert is created.
     const newAlerts = resolved.data.assistance.filter((entry) => entry.requestType === 'water' && entry.status !== 'resolved');
@@ -780,7 +780,7 @@ test('confirming one order does not touch sibling orders and the bill preview ne
       assert.ok(orderFromSnapshot.loyaltyRewardCode, 'reward code should exist');
     }
 
-    const rewardSnapshot = snapshot.loyaltyRewards.find((entry) => entry.orderId === order.id);
+    snapshot.loyaltyRewards.find((entry) => entry.orderId === order.id);
     // Test that reward can be viewed
     assert.ok(snapshot.loyaltyRewards.length >= 0, 'loyalty rewards should be trackable');
     await resetState();

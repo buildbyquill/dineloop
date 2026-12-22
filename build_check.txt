@@ -1,4 +1,0 @@
-   ▲ Next.js 15.5.29
-   - Environments: .env.local
-
-   Creating an optimized production build ...

@@ -6,7 +6,7 @@ import {
   Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import {
-  ArrowUpRight, Banknote, BellOff, BellRing, CheckCircle2, ChefHat, Clock3, LayoutGrid, PauseCircle, PlayCircle, ReceiptText, Sparkles, Users,
+  ArrowUpRight, Banknote, BellOff, BellRing, CheckCircle2, ChefHat, LayoutGrid, PauseCircle, PlayCircle, ReceiptText, Sparkles, Users,
 } from 'lucide-react';
 import { useTableFlow } from '@/components/providers/snapshot-provider';
 import { useToast } from '@/components/providers/toast-provider';
@@ -142,18 +142,11 @@ export default function AdminOverviewPage() {
   if (!snapshot || !metrics) {
     return <PageSkeleton cards={4} />;
   }
-
-  const activeOrders = [...snapshot.orders].filter(isActiveOrder).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const tableLabel = (id: string | null) => (id ? snapshot.tables.find((entry) => entry.id === id)?.label ?? '—' : '—');
   const orderWhere = (order: Order) => {
     if (order.tableId) return `Table ${tableLabel(order.tableId)}`;
     if (order.fulfilmentMode === 'pickup') return `Pickup ${order.pickupCode || `#${order.orderNumber}`}`;
     return `Counter ${order.pickupCode || `#${order.orderNumber}`}`;
-  };
-  const orderBadgeCode = (order: Order) => {
-    if (order.tableId) return tableLabel(order.tableId);
-    if (order.isComplimentary) return 'RW';
-    return order.fulfilmentMode === 'pickup' ? 'PK' : 'CT';
   };
   const orderingPaused = Boolean(snapshot.restaurant.settings.operations.orderingPaused);
 

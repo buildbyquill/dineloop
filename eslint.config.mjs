@@ -12,7 +12,30 @@ const eslintConfig = [
     },
   },
   {
-    ignores: ['.claude/**', '.next/**', '.next-isolation-*/**', '.open-next/**', '.wrangler/**', 'cloudflare-env.d.ts', 'out/**', 'build/**', 'next-env.d.ts', 'playwright-report/**', 'test-results/**', '.freebuff/**', 'data/**', 'docs/**', 'public/**', 'supabase/**', 'studio flow/**', 'studioflow/**', 'reference-repos/**'],
+    ignores: [
+      '.claude/**',
+      '.next/**',
+      '.next-isolation-*/**',
+      '.open-next/**',
+      '.wrangler/**',
+      'cloudflare-env.d.ts',
+      'out/**',
+      'build/**',
+      'next-env.d.ts',
+      'playwright-report/**',
+      'test-results/**',
+      '.freebuff/**',
+      'data/**',
+      'docs/**',
+      'public/**',
+      'supabase/**',
+      'studio flow/**',
+      'studioflow/**',
+      'reference-repos/**',
+      // Separate/reference workspaces and archives (not DineLoop app source)
+      'reference-projects/**',
+      'Local-Updates/**',
+    ],
   },
 ];
 

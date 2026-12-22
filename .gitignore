@@ -20,8 +20,9 @@ test-results/
 playwright-report/
 .DS_Store
 
-# Prototype workspaces, not part of Dineloop
+# Prototype/research workspaces, not part of Dineloop
 studio flow/
 studioflow/
+reference-projects/
 
 data/demo-requests.json

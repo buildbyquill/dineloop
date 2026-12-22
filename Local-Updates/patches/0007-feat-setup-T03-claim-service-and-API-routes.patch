@@ -1,0 +1,874 @@
+From d084ea4649d353e5b74f9b3f4ede92cedb8be641 Mon Sep 17 00:00:00 2001
+From: syntexflowaiagency-blip <syntexflow.aiagency@gmail.com>
+Date: Sat, 19 Dec 2026 19:21:05 +0530
+Subject: [PATCH 07/11] feat(setup): T03 claim service and API routes
+
+---
+ app/api/claim/route.ts                        |  68 ++++
+ app/api/claim/verify/route.ts                 |  26 ++
+ docs/SETUP_V2_PROGRESS.md                     |   7 +-
+ lib/claim/route-helpers.ts                    |  17 +
+ lib/claim/service.ts                          | 304 ++++++++++++++++++
+ lib/claim/store.ts                            |  90 ++++++
+ .../20261219000001_cafe_setup_v2.sql          |  20 +-
+ tests/claim-contracts.test.mjs                | 220 +++++++++++++
+ tests/ts-loader.mjs                           |  18 ++
+ 9 files changed, 762 insertions(+), 8 deletions(-)
+ create mode 100644 app/api/claim/route.ts
+ create mode 100644 app/api/claim/verify/route.ts
+ create mode 100644 lib/claim/route-helpers.ts
+ create mode 100644 lib/claim/service.ts
+ create mode 100644 lib/claim/store.ts
+ create mode 100644 tests/claim-contracts.test.mjs
+ create mode 100644 tests/ts-loader.mjs
+
+diff --git a/app/api/claim/route.ts b/app/api/claim/route.ts
+new file mode 100644
+index 0000000..921a81d
+--- /dev/null
++++ b/app/api/claim/route.ts
+@@ -0,0 +1,68 @@
++import { NextResponse } from 'next/server';
++import { issueStaffSession } from '@/lib/auth';
++import { claimRoutesAvailable, claimCafe } from '@/lib/claim/service';
++import { claimClientIp, claimClosedResponse } from '@/lib/claim/route-helpers';
++import { getDataRestaurantId } from '@/lib/data';
++import { errorResponse } from '@/lib/server/respond';
++import { sessionCookie } from '@/lib/auth/session';
++
++export const dynamic = 'force-dynamic';
++
++/** Creates the one owner account and permanently closes claim routes. */
++export async function POST(request: Request) {
++  try {
++    if (!(await claimRoutesAvailable())) return claimClosedResponse();
++    const body = (await request.json().catch(() => null)) as {
++      token?: unknown;
++      name?: unknown;
++      phone?: unknown;
++      email?: unknown;
++      password?: unknown;
++      confirmPassword?: unknown;
++      doneForYou?: unknown;
++    } | null;
++    const result = await claimCafe(
++      {
++        token: typeof body?.token === 'string' ? body.token : '',
++        name: body?.name,
++        phone: body?.phone,
++        email: body?.email,
++        password: body?.password,
++        confirmPassword: body?.confirmPassword,
++        doneForYou: body?.doneForYou,
++      },
++      claimClientIp(request),
++    );
++
++    const { token } = await issueStaffSession({
++      id: result.staffId,
++      name: result.name,
++      role: 'owner',
++      restaurantId: getDataRestaurantId(),
++      accountStatus: 'active',
++    });
++    const response = NextResponse.json(
++      {
++        ok: true,
++        redirectTo: result.redirectTo,
++        email: result.email,
++        mustChangePassword: result.mustChangePassword,
++        ...(result.temporaryPassword ? { temporaryPassword: result.temporaryPassword } : {}),
++      },
++      { headers: { 'Cache-Control': 'no-store' } },
++    );
++    response.headers.append('Set-Cookie', sessionCookie(token));
++    return response;
++  } catch (error) {
++    return errorResponse(error);
++  }
++}
++
++export async function GET() {
++  return (await claimRoutesAvailable())
++    ? NextResponse.json(
++        { ok: false, message: 'Use POST with owner details.' },
++        { status: 405, headers: { 'Cache-Control': 'no-store', Allow: 'POST' } },
++      )
++    : claimClosedResponse();
++}
+diff --git a/app/api/claim/verify/route.ts b/app/api/claim/verify/route.ts
+new file mode 100644
+index 0000000..09e2ac7
+--- /dev/null
++++ b/app/api/claim/verify/route.ts
+@@ -0,0 +1,26 @@
++import { NextResponse } from 'next/server';
++import { claimRoutesAvailable, verifyClaimCode } from '@/lib/claim/service';
++import { claimClientIp, claimClosedResponse } from '@/lib/claim/route-helpers';
++import { errorResponse } from '@/lib/server/respond';
++
++export const dynamic = 'force-dynamic';
++
++export async function POST(request: Request) {
++  try {
++    if (!(await claimRoutesAvailable())) return claimClosedResponse();
++    const body = (await request.json().catch(() => null)) as { code?: unknown } | null;
++    const result = await verifyClaimCode(body?.code, claimClientIp(request));
++    return NextResponse.json({ ok: true, ...result }, { headers: { 'Cache-Control': 'no-store' } });
++  } catch (error) {
++    return errorResponse(error);
++  }
++}
++
++export async function GET() {
++  return (await claimRoutesAvailable())
++    ? NextResponse.json(
++        { ok: false, message: 'Use POST with a claim code.' },
++        { status: 405, headers: { 'Cache-Control': 'no-store', Allow: 'POST' } },
++      )
++    : claimClosedResponse();
++}
+diff --git a/docs/SETUP_V2_PROGRESS.md b/docs/SETUP_V2_PROGRESS.md
+index a6f8966..386c788 100644
+--- a/docs/SETUP_V2_PROGRESS.md
++++ b/docs/SETUP_V2_PROGRESS.md
+@@ -3,7 +3,7 @@ Branch: feat/cafe-setup-v2. Started: 2026-12-19
+ ## Tasks
+ - [x] T01 Migration file: claims table with RLS on and no policies; staff phone and must-change-password fields if missing (section 3)
+ - [x] T02 Password policy module, common-password list, temporary password generator; unit tests
+-- [ ] T03 Claim service and API routes (verify code, create account), rate limits, routes 404 after claim; contract tests
++- [x] T03 Claim service and API routes (verify code, create account), rate limits, routes 404 after claim; contract tests
+ - [ ] T04 Server enforcement of must-change-password, `/account/password` page and API; tests
+ - [ ] T05 Claim UI screens A and B and the done-for-you toggle; Playwright
+ - [ ] T06 `scripts/new-cafe.mjs` creates the claim code (hash stored, code written only to the gitignored credentials file); update `docs/ADD_A_CAFE.md`; tests; full test and build
+@@ -30,8 +30,13 @@ Branch: feat/cafe-setup-v2. Started: 2026-12-19
+ - 2026-12-19 T01: Created migration file `supabase/migrations/20261219000001_cafe_setup_v2.sql` with claims table (RLS on, no policies) and staff table updates for phone and must_change_password.
+ - 2026-12-19 T02: Common-password check blocks a password containing a known weak base (not just exact matches), because `password12345` must be rejected. Temporary passwords are 14 characters, use global crypto (works in Node and browser), and are regenerated until they pass the policy.
+ - 2026-12-19 T02: Uncommitted, unrelated pre-existing work (self-service signup UI/routes, demo requests, privacy/terms, assistance dedupe test, auto-reformatted tsconfig) was left untouched and excluded from the T02 commit, per "do not edit unrelated files". Pre-existing lint warnings in HEAD were not introduced by this task.
++- 2026-12-19 T03: Corrected T01 migration: removed the plaintext `code` column (only `code_hash` is stored) and added phone/must-change-password to the production `public.staff` table as well as the legacy `staff_accounts` table.
++- 2026-12-19 T03: Claim state uses a local server-only JSON store (`TF_CLAIM_STORE_DIR` overrides it in tests) and the existing Supabase service-role path in production. A verified code returns a 10-minute HMAC token; the final mutation rechecks the code and owner before consuming it.
++- 2026-12-19 T03: Five wrong-code attempts per IP per 10 minutes are tracked in-process. A shared SQL-backed limiter can replace this before multi-instance deployment; no remote service was touched.
++- 2026-12-19 T03: Added `tests/ts-loader.mjs` so `node --test` can resolve the project's `@/` alias and extensionless TS imports without changing app imports.
+ ## Blockers
+ - None so far.
+ ## Results log
+ - T01: migration file written, typecheck pass, lint 0 new.
+ - T02: `node --test tests/passwords.test.mjs` 5 pass / 0 fail; `npm run typecheck` pass; `npm run lint` 0 errors, 11 pre-existing warnings (none in passwords.ts or passwords.test.mjs).
++- T03: `node --test tests/claim-contracts.test.mjs` 8 pass / 0 fail; `npm run typecheck` pass; `npm run lint` 0 errors, same 11 pre-existing warnings (none in claim files).
+diff --git a/lib/claim/route-helpers.ts b/lib/claim/route-helpers.ts
+new file mode 100644
+index 0000000..48d1b01
+--- /dev/null
++++ b/lib/claim/route-helpers.ts
+@@ -0,0 +1,17 @@
++import { NextResponse } from 'next/server';
++
++export function claimClosedResponse(): NextResponse {
++  return NextResponse.json(
++    { error: { code: 'CLAIM_CLOSED', message: 'This café has already been claimed.' } },
++    { status: 404, headers: { 'Cache-Control': 'no-store' } },
++  );
++}
++
++export function claimClientIp(request: Request): string {
++  return (
++    request.headers.get('cf-connecting-ip')?.trim() ||
++    request.headers.get('x-real-ip')?.trim() ||
++    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
++    'local'
++  );
++}
+diff --git a/lib/claim/service.ts b/lib/claim/service.ts
+new file mode 100644
+index 0000000..fca5113
+--- /dev/null
++++ b/lib/claim/service.ts
+@@ -0,0 +1,304 @@
++import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
++import { generateTemporaryPassword, validatePasswordStrength } from '../auth/passwords';
++import { hashPassword } from '../auth/password';
++import { normalizeUsername } from '../auth/username';
++import { resolveDataAdapterConfiguration } from '../data/configuration';
++import { DomainError } from '../domain/rules';
++import {
++  hashClaimCode,
++  hasClaimedOwner,
++  readAccounts,
++  readClaims,
++  withClaimLock,
++  writeAccounts,
++  writeClaims,
++  type ClaimOwnerAccount,
++} from './store';
++
++const WINDOW_MS = 10 * 60 * 1000;
++const MAX_ATTEMPTS = 5;
++const TOKEN_TTL_MS = 10 * 60 * 1000;
++const INVALID_CODE_MESSAGE = 'That code didn’t work. Check it or ask your Syntex Flow contact.';
++const DEFAULT_RESTAURANT_ID = 'rest_olive_kitchen';
++
++/** Process-local signing key: a verified code cannot be replayed across restarts. */
++const tokenSecret = randomBytes(32).toString('hex');
++const attempts = new Map<string, { count: number; resetAt: number }>();
++
++export interface ClaimResult {
++  ok: true;
++  staffId: string;
++  redirectTo: string;
++  email: string;
++  name: string;
++  mustChangePassword: boolean;
++  temporaryPassword?: string;
++}
++
++function clientIp(ip: string): string {
++  return ip.trim() || 'local';
++}
++
++function assertAttemptAllowed(ip: string): void {
++  const key = clientIp(ip);
++  const now = Date.now();
++  const entry = attempts.get(key);
++  if (!entry || entry.resetAt < now) return;
++  if (entry.count >= MAX_ATTEMPTS) {
++    throw new DomainError('TOO_MANY_ATTEMPTS', 'Too many code attempts. Try again in a few minutes.', 429);
++  }
++}
++
++function recordFailure(ip: string): void {
++  const key = clientIp(ip);
++  const now = Date.now();
++  const entry = attempts.get(key);
++  if (!entry || entry.resetAt < now) {
++    attempts.set(key, { count: 1, resetAt: now + WINDOW_MS });
++    return;
++  }
++  entry.count += 1;
++}
++
++function signToken(codeHash: string, expiresAt: number): string {
++  const payload = Buffer.from(`${codeHash}:${expiresAt}`).toString('base64url');
++  const signature = createHmac('sha256', tokenSecret).update(payload).digest('base64url');
++  return `${payload}.${signature}`;
++}
++
++function readToken(token: string): { codeHash: string; expiresAt: number } {
++  const [payload, signature] = token.split('.');
++  if (!payload || !signature) throw new DomainError('INVALID_CLAIM', INVALID_CODE_MESSAGE, 400);
++  const expected = createHmac('sha256', tokenSecret).update(payload).digest('base64url');
++  const given = Buffer.from(signature);
++  const wanted = Buffer.from(expected);
++  if (given.length !== wanted.length || !timingSafeEqual(given, wanted)) {
++    throw new DomainError('INVALID_CLAIM', INVALID_CODE_MESSAGE, 400);
++  }
++  const [codeHash, expiry] = Buffer.from(payload, 'base64url').toString('utf8').split(':');
++  const expiresAt = Number(expiry);
++  if (!codeHash || !Number.isFinite(expiresAt) || expiresAt < Date.now()) {
++    throw new DomainError('EXPIRED_CLAIM', INVALID_CODE_MESSAGE, 400);
++  }
++  return { codeHash, expiresAt };
++}
++
++export function normalizePhone(value: unknown): string {
++  const raw = typeof value === 'string' ? value.trim().replace(/[\s()-]/g, '') : '';
++  if (/^\+[1-9]\d{6,14}$/.test(raw)) return raw;
++  if (/^[6-9]\d{9}$/.test(raw)) return `+91${raw}`;
++  throw new DomainError('VALIDATION_ERROR', 'Enter a valid mobile number with country code.', 400);
++}
++
++function validateEmail(value: unknown): string {
++  const email = typeof value === 'string' ? value.trim().toLowerCase() : '';
++  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
++    throw new DomainError('VALIDATION_ERROR', 'Enter a valid email address.', 400);
++  }
++  return email;
++}
++
++function validateName(value: unknown): string {
++  const name = typeof value === 'string' ? value.trim() : '';
++  if (name.length < 2 || name.length > 60) {
++    throw new DomainError('VALIDATION_ERROR', 'Enter your name (2 to 60 characters).', 400);
++  }
++  return name;
++}
++
++function findUsableClaim(codeHash: string) {
++  return readClaims().then((claims) => {
++    const claim = claims.find((entry) => entry.codeHash === codeHash);
++    if (!claim || claim.usedAt || Date.parse(claim.expiresAt) <= Date.now()) return null;
++    return claim;
++  });
++}
++
++/** Screen A: confirm a code without consuming it. Returns a short-lived token for screen B. */
++export async function verifyClaimCode(code: unknown, ip: string): Promise<{ token: string; expiresAt: string }> {
++  if (!(await hasClaimedOwner())) {
++    assertAttemptAllowed(ip);
++    const claim = await findUsableClaim(hashClaimCode(typeof code === 'string' ? code : ''));
++    if (!claim) {
++      recordFailure(ip);
++      throw new DomainError('INVALID_CLAIM', INVALID_CODE_MESSAGE, 400);
++    }
++    const expiresAt = Math.min(Date.parse(claim.expiresAt), Date.now() + TOKEN_TTL_MS);
++    return { token: signToken(claim.codeHash, expiresAt), expiresAt: new Date(expiresAt).toISOString() };
++  }
++  throw new DomainError('CLAIM_CLOSED', 'This café has already been claimed.', 404);
++}
++
++export interface ClaimAccountInput {
++  token: string;
++  name: unknown;
++  phone: unknown;
++  email: unknown;
++  password: unknown;
++  confirmPassword: unknown;
++  doneForYou?: unknown;
++}
++
++/** Screen B: create the owner account, consume the claim, and disable claim routes. */
++export async function claimCafe(input: ClaimAccountInput, ip: string): Promise<ClaimResult> {
++  if (await hasClaimedOwner()) {
++    throw new DomainError('CLAIM_CLOSED', 'This café has already been claimed.', 404);
++  }
++  assertAttemptAllowed(ip);
++
++  const { codeHash } = readToken(typeof input.token === 'string' ? input.token : '');
++  const claim = await findUsableClaim(codeHash);
++  if (!claim) {
++    recordFailure(ip);
++    throw new DomainError('INVALID_CLAIM', INVALID_CODE_MESSAGE, 400);
++  }
++
++  const name = validateName(input.name);
++  const phone = normalizePhone(input.phone);
++  const email = validateEmail(input.email);
++  const doneForYou = input.doneForYou === true || input.doneForYou === 'true';
++  const temporaryPassword = doneForYou ? generateTemporaryPassword() : undefined;
++  const password = temporaryPassword ?? (typeof input.password === 'string' ? input.password : '');
++  if (!doneForYou && input.confirmPassword !== password) {
++    throw new DomainError('VALIDATION_ERROR', 'Passwords do not match.', 400);
++  }
++  const policy = validatePasswordStrength(password, { email, name });
++  if (!policy.valid) {
++    throw new DomainError('VALIDATION_ERROR', policy.error ?? 'Choose a stronger password.', 400);
++  }
++  const mustChangePassword = doneForYou;
++
++  return withClaimLock(async () => {
++    if (await hasClaimedOwner()) {
++      throw new DomainError('CLAIM_CLOSED', 'This café has already been claimed.', 404);
++    }
++    const current = await findUsableClaim(codeHash);
++    if (!current) {
++      recordFailure(ip);
++      throw new DomainError('INVALID_CLAIM', INVALID_CODE_MESSAGE, 400);
++    }
++
++    const config = resolveDataAdapterConfiguration(process.env, DEFAULT_RESTAURANT_ID);
++    let staffId: string;
++    if (config.mode === 'supabase') {
++      staffId = await createSupabaseOwner({
++        email,
++        name,
++        phone,
++        password,
++        restaurantId: current.restaurantId,
++        mustChangePassword,
++        codeHash,
++        serviceRoleKey: config.serviceRoleKey,
++        url: config.url,
++      });
++    } else {
++      staffId = await createLocalOwner({
++        email,
++        name,
++        phone,
++        passwordHash: hashPassword(password),
++        restaurantId: current.restaurantId,
++        mustChangePassword,
++      });
++      const claims = await readClaims();
++      await writeClaims(
++        claims.map((entry) => (entry.codeHash === codeHash && !entry.usedAt
++          ? { ...entry, usedAt: new Date().toISOString() }
++          : entry)),
++      );
++    }
++
++    return {
++      ok: true as const,
++      staffId,
++      redirectTo: '/setup',
++      email,
++      name,
++      mustChangePassword,
++      ...(temporaryPassword ? { temporaryPassword } : {}),
++    };
++  });
++}
++
++async function createLocalOwner(input: {
++  email: string;
++  name: string;
++  phone: string;
++  passwordHash: string;
++  restaurantId: string;
++  mustChangePassword: boolean;
++}): Promise<string> {
++  const username = normalizeUsername(input.email);
++  const accounts = await readAccounts();
++  if (accounts.some((account) => account.username === username)) {
++    throw new DomainError('ACCOUNT_EXISTS', 'An account with that email already exists.', 409);
++  }
++  const account: ClaimOwnerAccount = {
++    id: randomUUID(),
++    username,
++    name: input.name,
++    role: 'owner',
++    restaurantId: input.restaurantId,
++    phone: input.phone,
++    mustChangePassword: input.mustChangePassword,
++    accountStatus: 'active',
++    passwordHash: input.passwordHash,
++    createdAt: new Date().toISOString(),
++  };
++  await writeAccounts([...accounts, account]);
++  return account.id;
++}
++
++async function createSupabaseOwner(input: {
++  email: string;
++  name: string;
++  phone: string;
++  password: string;
++  restaurantId: string;
++  mustChangePassword: boolean;
++  codeHash: string;
++  url: string;
++  serviceRoleKey: string;
++}): Promise<string> {
++  const { createClient } = await import('@supabase/supabase-js');
++  const client = createClient(input.url, input.serviceRoleKey, {
++    auth: { autoRefreshToken: false, persistSession: false },
++  });
++  const { data, error } = await client.auth.admin.createUser({
++    email: input.email,
++    password: input.password,
++    email_confirm: true,
++    user_metadata: { name: input.name, phone: input.phone },
++  });
++  if (error || !data.user) {
++    throw new DomainError('ACCOUNT_CREATE_FAILED', 'Could not create the account. Try again.', 500);
++  }
++  const now = new Date().toISOString();
++  const staffError = await client.from('staff').insert({
++    auth_user_id: data.user.id,
++    name: input.name,
++    role: 'owner',
++    restaurant_id: input.restaurantId,
++    phone: input.phone,
++    must_change_password: input.mustChangePassword,
++    account_status: 'active',
++  });
++  if (staffError.error) {
++    throw new DomainError('ACCOUNT_CREATE_FAILED', 'Could not save the owner record. Try again.', 500);
++  }
++  const consume = await client
++    .from('cafe_claims')
++    .update({ used_at: now })
++    .eq('code_hash', input.codeHash)
++    .is('used_at', null)
++    .gt('expires_at', now);
++  if (consume.error) {
++    throw new DomainError('CLAIM_CONSUME_FAILED', 'Could not finish the claim. Try again.', 500);
++  }
++  return data.user.id;
++}
++
++export async function claimRoutesAvailable(): Promise<boolean> {
++  return !(await hasClaimedOwner());
++}
+diff --git a/lib/claim/store.ts b/lib/claim/store.ts
+new file mode 100644
+index 0000000..30b4db0
+--- /dev/null
++++ b/lib/claim/store.ts
+@@ -0,0 +1,90 @@
++import { createHash } from 'node:crypto';
++import { promises as fs } from 'node:fs';
++import path from 'node:path';
++
++/** Server-only file store used by the local adapter. Supabase uses the same shapes in SQL. */
++export interface ClaimRecord {
++  codeHash: string;
++  restaurantId: string;
++  expiresAt: string;
++  usedAt: string | null;
++  createdAt: string;
++}
++
++export interface ClaimOwnerAccount {
++  id: string;
++  username: string;
++  name: string;
++  role: 'owner';
++  restaurantId: string;
++  phone: string;
++  mustChangePassword: boolean;
++  accountStatus: 'active';
++  passwordHash: string;
++  createdAt: string;
++}
++
++function directory(): string {
++  return process.env.TF_CLAIM_STORE_DIR?.trim() || path.join(process.cwd(), 'data');
++}
++
++function claimsFile(): string {
++  return path.join(directory(), 'cafe-claims.json');
++}
++
++function accountsFile(): string {
++  return path.join(directory(), 'staff-accounts.json');
++}
++
++async function readJson<T>(file: string): Promise<T[]> {
++  try {
++    const parsed = JSON.parse(await fs.readFile(file, 'utf8')) as T[];
++    return Array.isArray(parsed) ? parsed : [];
++  } catch (error) {
++    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
++    throw error;
++  }
++}
++
++async function writeJson<T>(file: string, value: T[]): Promise<void> {
++  await fs.mkdir(path.dirname(file), { recursive: true });
++  const temp = `${file}.${process.pid}.tmp`;
++  await fs.writeFile(temp, JSON.stringify(value, null, 2), 'utf8');
++  await fs.rename(temp, file);
++}
++
++export function hashClaimCode(code: string): string {
++  const normalized = code.trim().toUpperCase().replace(/[\s-]/g, '');
++  const pepper = process.env.CLAIM_CODE_PEPPER?.trim() ?? '';
++  return createHash('sha256').update(`${pepper}:${normalized}`).digest('hex');
++}
++
++export function readClaims(): Promise<ClaimRecord[]> {
++  return readJson<ClaimRecord>(claimsFile());
++}
++
++export function writeClaims(claims: ClaimRecord[]): Promise<void> {
++  return writeJson(claimsFile(), claims);
++}
++
++export function readAccounts(): Promise<ClaimOwnerAccount[]> {
++  return readJson<ClaimOwnerAccount>(accountsFile());
++}
++
++export function writeAccounts(accounts: ClaimOwnerAccount[]): Promise<void> {
++  return writeJson(accountsFile(), accounts);
++}
++
++export async function hasClaimedOwner(): Promise<boolean> {
++  const accounts = await readAccounts();
++  return accounts.some((account) => account.role === 'owner' && account.accountStatus === 'active');
++}
++
++let queue: Promise<unknown> = Promise.resolve();
++
++/** Serialises claim reads/writes so a code cannot be consumed twice in one process. */
++export function withClaimLock<T>(work: () => Promise<T>): Promise<T> {
++  const run = queue.then(work, work);
++  queue = run.catch(() => undefined);
++  return run;
++}
+diff --git a/supabase/migrations/20261219000001_cafe_setup_v2.sql b/supabase/migrations/20261219000001_cafe_setup_v2.sql
+index 0743b44..8dd19ed 100644
+--- a/supabase/migrations/20261219000001_cafe_setup_v2.sql
++++ b/supabase/migrations/20261219000001_cafe_setup_v2.sql
+@@ -1,8 +1,8 @@
+--- Create claims table
++-- Cafe setup v2: one-time claim codes and staff password-change fields.
++-- The plaintext code is NEVER stored: scripts/new-cafe.mjs writes only code_hash.
+ CREATE TABLE IF NOT EXISTS public.cafe_claims (
+   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+-  code text NOT NULL UNIQUE,
+-  code_hash text NOT NULL,
++  code_hash text NOT NULL UNIQUE,
+   restaurant_id text NOT NULL,
+   expires_at timestamptz NOT NULL,
+   used_at timestamptz,
+@@ -10,8 +10,14 @@ CREATE TABLE IF NOT EXISTS public.cafe_claims (
+ );
+ 
+ ALTER TABLE public.cafe_claims ENABLE ROW LEVEL SECURITY;
++-- No policies: only the service role (which bypasses RLS) can read or write claims.
+ 
+--- Add phone and must_change_password to staff accounts
+--- Note: Assuming table is `staff_accounts` based on `lib/auth/accounts.ts` and general structure
+-ALTER TABLE IF EXISTS public.staff_accounts ADD COLUMN IF NOT EXISTS phone text;
+-ALTER TABLE IF EXISTS public.staff_accounts ADD COLUMN IF NOT EXISTS must_change_password boolean NOT NULL DEFAULT false;
++-- Production staff identity table.
++ALTER TABLE IF EXISTS public.staff
++  ADD COLUMN IF NOT EXISTS phone text,
++  ADD COLUMN IF NOT EXISTS must_change_password boolean NOT NULL DEFAULT false;
++
++-- Local/legacy account table name, kept in sync for deployments that still use it.
++ALTER TABLE IF EXISTS public.staff_accounts
++  ADD COLUMN IF NOT EXISTS phone text,
++  ADD COLUMN IF NOT EXISTS must_change_password boolean NOT NULL DEFAULT false;
+diff --git a/tests/claim-contracts.test.mjs b/tests/claim-contracts.test.mjs
+new file mode 100644
+index 0000000..943805c
+--- /dev/null
++++ b/tests/claim-contracts.test.mjs
+@@ -0,0 +1,220 @@
++import { after, before, beforeEach, test } from 'node:test';
++import assert from 'node:assert/strict';
++import { register } from 'node:module';
++import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import path from 'node:path';
++
++register('./ts-loader.mjs', import.meta.url);
++const { claimCafe, claimRoutesAvailable, normalizePhone, verifyClaimCode } = await import('../lib/claim/service.ts');
++const { hashClaimCode, readAccounts, readClaims } = await import('../lib/claim/store.ts');
++const { validatePasswordStrength } = await import('../lib/auth/passwords.ts');
++const { verifyPassword } = await import('../lib/auth/password.ts');
++
++let dir;
++let previousDir;
++let previousAdapter;
++
++const now = Date.now();
++const VALID_CODE = 'CAFE-AB12-CD34-EF56';
++const EXPIRED_CODE = 'CAFE-EXPIRED-0001';
++const USED_CODE = 'CAFE-USED-00000001';
++const RESTAURANT_ID = 'rest_test_cafe';
++
++function writeClaims() {
++  writeFileSync(
++    path.join(dir, 'cafe-claims.json'),
++    JSON.stringify(
++      [
++        {
++          codeHash: hashClaimCode(VALID_CODE),
++          restaurantId: RESTAURANT_ID,
++          expiresAt: new Date(now + 60 * 60_000).toISOString(),
++          usedAt: null,
++          createdAt: new Date(now - 60_000).toISOString(),
++        },
++        {
++          codeHash: hashClaimCode(EXPIRED_CODE),
++          restaurantId: RESTAURANT_ID,
++          expiresAt: new Date(now - 60_000).toISOString(),
++          usedAt: null,
++          createdAt: new Date(now - 120_000).toISOString(),
++        },
++        {
++          codeHash: hashClaimCode(USED_CODE),
++          restaurantId: RESTAURANT_ID,
++          expiresAt: new Date(now + 60 * 60_000).toISOString(),
++          usedAt: new Date(now - 60_000).toISOString(),
++          createdAt: new Date(now - 120_000).toISOString(),
++        },
++      ],
++      null,
++      2,
++    ),
++  );
++}
++
++before(() => {
++  previousDir = process.env.TF_CLAIM_STORE_DIR;
++  previousAdapter = process.env.DATA_ADAPTER;
++  dir = mkdtempSync(path.join(tmpdir(), 'dineloop-claims-'));
++  process.env.TF_CLAIM_STORE_DIR = dir;
++  process.env.DATA_ADAPTER = 'local';
++});
++
++after(() => {
++  if (previousDir === undefined) delete process.env.TF_CLAIM_STORE_DIR;
++  else process.env.TF_CLAIM_STORE_DIR = previousDir;
++  if (previousAdapter === undefined) delete process.env.DATA_ADAPTER;
++  else process.env.DATA_ADAPTER = previousAdapter;
++  if (dir) rmSync(dir, { recursive: true, force: true });
++});
++
++beforeEach(() => {
++  writeClaims();
++  writeFileSync(path.join(dir, 'staff-accounts.json'), '[]');
++});
++
++test('claim code verifies once without consuming and returns a short-lived token', async () => {
++  const first = await verifyClaimCode(VALID_CODE, '203.0.113.10');
++  const second = await verifyClaimCode(VALID_CODE, '203.0.113.10');
++  assert.ok(first.token);
++  assert.ok(first.expiresAt);
++  assert.equal(second.token.length > 20, true);
++  const claims = await readClaims();
++  assert.equal(claims.find((entry) => entry.codeHash === hashClaimCode(VALID_CODE)).usedAt, null);
++});
++
++test('wrong, expired, and reused codes fail with the same plain-language error', async () => {
++  for (const code of ['NOT-A-CODE', EXPIRED_CODE, USED_CODE]) {
++    await assert.rejects(
++      verifyClaimCode(code, '203.0.113.11'),
++      (error) => {
++        assert.equal(error.code, 'INVALID_CLAIM');
++        assert.match(error.message, /That code didn’t work/);
++        return true;
++      },
++    );
++  }
++});
++
++test('claim verification is limited to five attempts per IP in ten minutes', async () => {
++  for (let attempt = 0; attempt < 5; attempt += 1) {
++    await assert.rejects(verifyClaimCode('WRONG-CODE', '203.0.113.12'));
++  }
++  await assert.rejects(
++    verifyClaimCode(VALID_CODE, '203.0.113.12'),
++    (error) => {
++      assert.equal(error.code, 'TOO_MANY_ATTEMPTS');
++      assert.equal(error.status, 429);
++      return true;
++    },
++  );
++});
++
++test('claim creates an owner account with phone, consumes the code, and closes the routes', async () => {
++  const { token } = await verifyClaimCode(VALID_CODE, '203.0.113.20');
++  const result = await claimCafe({
++    token,
++    name: 'Asha Rao',
++    phone: '9876543210',
++    email: 'asha@example.test',
++    password: 'Tulip-Monsoon-72!',
++    confirmPassword: 'Tulip-Monsoon-72!',
++  }, '203.0.113.20');
++
++  assert.equal(result.ok, true);
++  assert.equal(result.mustChangePassword, false);
++  assert.equal(result.temporaryPassword, undefined);
++  assert.equal(result.redirectTo, '/setup');
++
++  const accounts = await readAccounts();
++  assert.equal(accounts.length, 1);
++  assert.equal(accounts[0].role, 'owner');
++  assert.equal(accounts[0].phone, '+919876543210');
++  assert.equal(accounts[0].mustChangePassword, false);
++  assert.equal(verifyPassword('Tulip-Monsoon-72!', accounts[0].passwordHash), true);
++  assert.ok(!JSON.stringify(accounts).includes('Tulip-Monsoon-72!'));
++
++  const claims = await readClaims();
++  assert.ok(claims.find((entry) => entry.codeHash === hashClaimCode(VALID_CODE)).usedAt);
++  assert.equal(await claimRoutesAvailable(), false);
++  await assert.rejects(
++    verifyClaimCode(VALID_CODE, '203.0.113.21'),
++    (error) => {
++      assert.equal(error.status, 404);
++      return true;
++    },
++  );
++});
++
++test('done-for-you generates a unique temporary password that must be changed', async () => {
++  writeClaims();
++  writeFileSync(path.join(dir, 'staff-accounts.json'), '[]');
++  const { token } = await verifyClaimCode(VALID_CODE, '203.0.113.30');
++  const result = await claimCafe({
++    token,
++    name: 'Meera Iyer',
++    phone: '+44 7700 900123',
++    email: 'meera@example.test',
++    password: '',
++    confirmPassword: '',
++    doneForYou: true,
++  }, '203.0.113.30');
++
++  assert.equal(result.mustChangePassword, true);
++  assert.equal(result.temporaryPassword.length, 14);
++  assert.equal(validatePasswordStrength(result.temporaryPassword).valid, true);
++  const accounts = await readAccounts();
++  assert.equal(accounts[0].phone, '+447700900123');
++  assert.equal(accounts[0].mustChangePassword, true);
++  assert.equal(verifyPassword(result.temporaryPassword, accounts[0].passwordHash), true);
++});
++
++test('weak passwords and mismatched confirmation are rejected before a claim is consumed', async () => {
++  writeClaims();
++  writeFileSync(path.join(dir, 'staff-accounts.json'), '[]');
++  const { token } = await verifyClaimCode(VALID_CODE, '203.0.113.40');
++  await assert.rejects(
++    claimCafe({
++      token,
++      name: 'Asha Rao',
++      phone: '9876543210',
++      email: 'asha@example.test',
++      password: 'dineloop1234',
++      confirmPassword: 'dineloop1234',
++    }, '203.0.113.40'),
++    (error) => {
++      assert.equal(error.code, 'VALIDATION_ERROR');
++      return true;
++    },
++  );
++  await assert.rejects(
++    claimCafe({
++      token,
++      name: 'Asha Rao',
++      phone: '9876543210',
++      email: 'asha@example.test',
++      password: 'Tulip-Monsoon-72!',
++      confirmPassword: 'Something-Else-72!',
++    }, '203.0.113.40'),
++  );
++  const claims = await readClaims();
++  assert.equal(claims.find((entry) => entry.codeHash === hashClaimCode(VALID_CODE)).usedAt, null);
++});
++
++test('phone numbers are stored in E.164 form', () => {
++  assert.equal(normalizePhone('9876543210'), '+919876543210');
++  assert.equal(normalizePhone('+44 7700 900123'), '+447700900123');
++  assert.throws(() => normalizePhone('12345'));
++});
++
++test('claim API routes return 404 after an owner exists', () => {
++  const verifySource = readFileSync(new URL('../app/api/claim/verify/route.ts', import.meta.url), 'utf8');
++  const claimSource = readFileSync(new URL('../app/api/claim/route.ts', import.meta.url), 'utf8');
++  for (const source of [verifySource, claimSource]) {
++    assert.match(source, /claimRoutesAvailable\(\)/);
++    assert.match(source, /claimClosedResponse\(\)/);
++  }
++  assert.match(readFileSync(new URL('../lib/claim/route-helpers.ts', import.meta.url), 'utf8'), /status: 404/);
++});
+diff --git a/tests/ts-loader.mjs b/tests/ts-loader.mjs
+new file mode 100644
+index 0000000..adf5e4e
+--- /dev/null
++++ b/tests/ts-loader.mjs
+@@ -0,0 +1,18 @@
++import path from 'node:path';
++import { fileURLToPath, pathToFileURL } from 'node:url';
++
++const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
++
++/** Resolves the project's `@/` alias and extensionless TS imports for `node --test`. */
++export async function resolve(specifier, context, nextResolve) {
++  if (specifier.startsWith('@/')) {
++    const target = path.join(root, specifier.slice(2));
++    const file = target.endsWith('.ts') || target.endsWith('.tsx') ? target : `${target}.ts`;
++    return nextResolve(pathToFileURL(file).href, context);
++  }
++  if (/^\.\.?\//.test(specifier) && !/\.[cm]?[jt]sx?$/i.test(specifier)) {
++    const parent = context.parentURL ? path.dirname(fileURLToPath(context.parentURL)) : root;
++    return nextResolve(pathToFileURL(path.resolve(parent, `${specifier}.ts`)).href, context);
++  }
++  return nextResolve(specifier, context);
++}
+-- 
+2.55.0.windows.3
+

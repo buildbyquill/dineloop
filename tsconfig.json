@@ -31,17 +31,16 @@
   "include": [
     "**/*.ts",
     "**/*.tsx",
-    ".next-isolation-a/types/**/*.ts",
     ".next/types/**/*.ts",
-    "next-env.d.ts",
-    ".next-isolation-b/types/**/*.ts"
+    "next-env.d.ts"
   ],
   "exclude": [
     "node_modules",
     "studio flow",
     "studioflow",
     "reference-repos",
-    "landing",
+    "reference-projects",
+    "Local-Updates",
     "test-results"
   ]
 }

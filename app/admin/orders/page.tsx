@@ -9,7 +9,6 @@ import { useToast } from '@/components/providers/toast-provider';
 import { EmptyState, Money, PageSkeleton, StatusBadge } from '@/components/shared/ui-bits';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { can, isActiveOrder, type OrderAction } from '@/lib/domain/rules';
 import type { Order, OrderStatus } from '@/lib/domain/types';
 import { cn, formatINR, formatTime } from '@/lib/utils';
