@@ -69,8 +69,8 @@ function serialize<T>(work: () => Promise<T>): Promise<T> {
   return run;
 }
 
-const DEMO_ADMIN_USERNAME = (process.env.TF_DEMO_ADMIN_USERNAME || 'admin').trim().toLowerCase();
-const DEMO_ADMIN_PASSWORD = process.env.TF_DEMO_ADMIN_PASSWORD || 'Admin@123';
+const DEMO_ADMIN_USERNAME = (process.env.TF_DEMO_ADMIN_USERNAME || 'admin@dineloop').trim().toLowerCase();
+const DEMO_ADMIN_PASSWORD = process.env.TF_DEMO_ADMIN_PASSWORD || 'admin1234';
 const DEMO_ADMIN_NAME = 'Demo Admin';
 
 function ensureDemoAdminAccount(accounts: StaffAccount[]): { accounts: StaffAccount[]; changed: boolean } {

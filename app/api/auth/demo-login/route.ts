@@ -27,7 +27,7 @@ export async function GET(request: Request) {
   const { findAccountByUsername } = await import('@/lib/auth/accounts');
   // The one-click "Admin (owner)" button must sign in the same stable demo
   // admin that the sign-in form accepts, so it is reliable on every run.
-  const lookupName = requested === 'owner' ? 'admin' : requested;
+  const lookupName = requested === 'owner' ? 'admin@dineloop' : requested;
   const account = await findAccountByUsername(lookupName);
   if (!account || account.accountStatus !== 'active') {
     return NextResponse.redirect(new URL('/login', url.origin), 303);
