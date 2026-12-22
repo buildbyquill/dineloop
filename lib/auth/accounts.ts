@@ -69,18 +69,59 @@ function serialize<T>(work: () => Promise<T>): Promise<T> {
   return run;
 }
 
+const DEMO_ADMIN_USERNAME = (process.env.TF_DEMO_ADMIN_USERNAME || 'admin').trim().toLowerCase();
+const DEMO_ADMIN_PASSWORD = process.env.TF_DEMO_ADMIN_PASSWORD || 'Admin@123';
+const DEMO_ADMIN_NAME = 'Demo Admin';
+
+function ensureDemoAdminAccount(accounts: StaffAccount[]): { accounts: StaffAccount[]; changed: boolean } {
+  const now = new Date().toISOString();
+  const existingIndex = accounts.findIndex((account) => normalizeUsername(account.username) === DEMO_ADMIN_USERNAME);
+  const base = existingIndex >= 0 ? accounts[existingIndex] : null;
+  const canonical: StaffAccount = {
+    id: base?.id ?? 'staff_account_demo_admin',
+    username: DEMO_ADMIN_USERNAME,
+    name: base?.name || DEMO_ADMIN_NAME,
+    role: 'owner',
+    restaurantId: base?.restaurantId ?? getConfiguredRestaurantId(process.env, DEMO_RESTAURANT_ID),
+    accountStatus: 'active',
+    passwordHash: hashPassword(DEMO_ADMIN_PASSWORD),
+    createdAt: base?.createdAt ?? now,
+  };
+
+  if (existingIndex < 0) return { accounts: [canonical, ...accounts], changed: true };
+
+  const existing = accounts[existingIndex];
+  const same =
+    existing.username === canonical.username &&
+    existing.name === canonical.name &&
+    existing.role === canonical.role &&
+    existing.accountStatus === canonical.accountStatus &&
+    existing.restaurantId === canonical.restaurantId &&
+    verifyPassword(DEMO_ADMIN_PASSWORD, existing.passwordHash);
+  if (same) return { accounts, changed: false };
+
+  const next = [...accounts];
+  next[existingIndex] = { ...existing, ...canonical, id: existing.id, createdAt: existing.createdAt };
+  return { accounts: next, changed: true };
+}
+
 async function readAll(): Promise<StaffAccount[]> {
   try {
     const raw = await fs.readFile(ACCOUNTS_PATH, 'utf8');
     const parsed = JSON.parse(raw) as StaffAccount[];
     if (!Array.isArray(parsed) || parsed.length === 0) throw new Error('Empty staff store');
-    return parsed;
+    const ensured = ensureDemoAdminAccount(parsed);
+    if (ensured.changed) {
+      await fs.mkdir(path.dirname(ACCOUNTS_PATH), { recursive: true });
+      await fs.writeFile(ACCOUNTS_PATH, JSON.stringify(ensured.accounts, null, 2), 'utf8');
+    }
+    return ensured.accounts;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code !== 'ENOENT') {
       console.warn('[tableflow] staff account store unreadable; reseeding.', error);
     }
-    const seeded = seedAccounts();
+    const seeded = ensureDemoAdminAccount(seedAccounts()).accounts;
     await fs.mkdir(path.dirname(ACCOUNTS_PATH), { recursive: true });
     await fs.writeFile(ACCOUNTS_PATH, JSON.stringify(seeded, null, 2), 'utf8');
     return seeded;
