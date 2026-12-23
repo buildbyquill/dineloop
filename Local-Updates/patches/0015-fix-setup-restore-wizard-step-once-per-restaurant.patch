@@ -1,0 +1,90 @@
+From 86ca517cca00fae57104edda597dc137c05fddf5 Mon Sep 17 00:00:00 2001
+From: syntexflowaiagency-blip <syntexflow.aiagency@gmail.com>
+Date: Wed, 23 Dec 2026 19:25:40 +0530
+Subject: [PATCH 15/15] fix(setup): restore wizard step once per restaurant
+
+Prevent the 1.8s snapshot poll from reading a stale localStorage step and jumping the setup wizard backwards after Save & continue; update the December 2026 audit report.
+---
+ Local-Updates/reports/DECEMBER_2026_AUDIT.md | 14 +++++++++++---
+ app/setup/page.tsx                           | 18 ++++++++++++------
+ 2 files changed, 23 insertions(+), 9 deletions(-)
+
+diff --git a/Local-Updates/reports/DECEMBER_2026_AUDIT.md b/Local-Updates/reports/DECEMBER_2026_AUDIT.md
+index f636de3..22c978c 100644
+--- a/Local-Updates/reports/DECEMBER_2026_AUDIT.md
++++ b/Local-Updates/reports/DECEMBER_2026_AUDIT.md
+@@ -38,11 +38,19 @@ Live environment: `DATA_ADAPTER=supabase`, `NEXT_PUBLIC_DEMO_MODE=false`, `SUPAB
+ 
+ **Fix:** Updated the E2E assertion to the current landing heading and subtitle.
+ 
+-## 5. Production build
++## 5. Setup wizard step-reset race
++
++**Cause:** `app/setup/page.tsx` restored the saved step from `localStorage` on every `snapshot` change. The snapshot provider polls every 1.8s, so a poll immediately after `setStep(2)` could read the stale `localStorage` value (`1`) and jump the wizard back to step 1, failing `setup-venue.spec.mjs`.
++
++**Fix:** Restore the step once per restaurant id and only persist the step after restoration has completed.
++
++**Verified:** `npx playwright test tests/e2e/setup-venue.spec.mjs` → 1/1 pass.
++
++## 6. Production build
+ 
+ `npm run build:next` hit a transient `next/font` Google Fonts download error on the first attempt (`Cannot read properties of null (reading '1')`). A clean retry compiled all 23 static pages and all API routes successfully. No code change needed; Google Fonts access from this machine is intermittent.
+ 
+-## 6. Live Supabase schema drift
++## 7. Live Supabase schema drift
+ 
+ Read-only schema probe found the project has **not** applied `supabase/migrations/20261219000001_cafe_setup_v2.sql`:
+ 
+@@ -52,7 +60,7 @@ Read-only schema probe found the project has **not** applied `supabase/migration
+ 
+ The app's core sign-in and ordering paths now tolerate the missing `must_change_password` column. **Before enabling claim codes or done-for-you onboarding on this Supabase project, apply that migration.** This requires SQL EXECUTE permission (Supabase SQL editor / management API), which is not available to the service-role key used here.
+ 
+-## Verification summary
++## 8. Verification summary
+ 
+ | Check | Result |
+ |---|---|
+diff --git a/app/setup/page.tsx b/app/setup/page.tsx
+index b6d292b..307f6a5 100644
+--- a/app/setup/page.tsx
++++ b/app/setup/page.tsx
+@@ -41,6 +41,8 @@ export default function SetupPage() {
+   const { snapshot, mutate, role, setRole, tableNumber } = useTableFlow();
+   const router = useRouter();
+   const [step, setStep] = useState(1);
++  const [stepRestored, setStepRestored] = useState(false);
++  const restoredForRestaurant = useRef<string | null>(null);
+   const [profile, setProfile] = useState<RestaurantProfile | null>(null);
+   const [profileReady, setProfileReady] = useState(false);
+   const [tableCount, setTableCount] = useState(8);
+@@ -97,17 +99,21 @@ export default function SetupPage() {
+     if (!tableTouched) setTableCount(snapshot.tables.length);
+   }, [snapshot, profile, logoUrl, tableTouched]);
+ 
++  // Restore the saved step once per restaurant. Running this on every snapshot
++  // poll would read a stale localStorage value and jump the wizard backwards
++  // immediately after advancing a step.
+   useEffect(() => {
+-    if (!snapshot) return;
+-    const key = `dineloop.setup.step.${snapshot.restaurant.id}`;
+-    const savedStep = Number(window.localStorage.getItem(key));
+-    if (Number.isInteger(savedStep) && savedStep >= 1 && savedStep <= steps.length) setStep(savedStep);
++    if (!snapshot || restoredForRestaurant.current === snapshot.restaurant.id) return;
++    restoredForRestaurant.current = snapshot.restaurant.id;
++    const savedStep = Number(window.localStorage.getItem(`dineloop.setup.step.${snapshot.restaurant.id}`));
++    setStep(Number.isInteger(savedStep) && savedStep >= 1 && savedStep <= steps.length ? savedStep : 1);
++    setStepRestored(true);
+   }, [snapshot]);
+ 
+   useEffect(() => {
+-    if (!snapshot) return;
++    if (!snapshot || !stepRestored) return;
+     window.localStorage.setItem(`dineloop.setup.step.${snapshot.restaurant.id}`, String(step));
+-  }, [snapshot?.restaurant.id, snapshot, step]);
++  }, [snapshot, step, stepRestored]);
+ 
+   useEffect(() => {
+     if (!profile || !profileReady) return;
+-- 
+2.55.0.windows.3
+

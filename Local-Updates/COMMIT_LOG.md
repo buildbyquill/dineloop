@@ -1,7 +1,7 @@
 # Local commit archive
 
 Base: `origin/mvp/supabase-live` (`2d307f8`)
-Head: `HEAD` (`9056e8f`)
+Head: `HEAD` (`86ca517`)
 
 These commits exist locally on `feat/cafe-setup-v2`. They are not on the original upstream repository (`origin`); they were pushed to the fork `buildbyquill/dineloop`. Full diffs are in [`patches/`](./patches/) as `git format-patch` files, numbered oldest first.
 
@@ -20,12 +20,16 @@ These commits exist locally on `feat/cafe-setup-v2`. They are not on the origina
 | 11 | `2fe397c` | 2026-12-22 | fix(auth): use admin@dineloop email credential for demo admin | 2 | 2 files changed, 3 insertions(+), 3 deletions(-) |
 | 12 | `9c30c87` | 2026-12-22 | chore: clean and organize project structure | 56 | 52 files changed, 75195 insertions(+), 61598 deletions(-) |
 | 13 | `9056e8f` | 2026-12-23 | fix: repair sign-in, guest menu, and failing test suite | 8 | 8 files changed, 489 insertions(+), 292 deletions(-) |
+| 14 | `d294598` | 2026-12-23 | docs: refresh local commit archive through audit repairs | 14 | 14 files changed, 138351 insertions(+), 16 deletions(-) |
+| 15 | `86ca517` | 2026-12-23 | fix(setup): restore wizard step once per restaurant | 2 | 2 files changed, 23 insertions(+), 9 deletions(-) |
 
 ## Branch pointers
 
-```
-9056e8f (HEAD -> feat/cafe-setup-v2) fix: repair sign-in, guest menu, and failing test suite
-9c30c87 (fork/feat/cafe-setup-v2) chore: clean and organize project structure
+``
+86ca517 (HEAD -> feat/cafe-setup-v2) fix(setup): restore wizard step once per restaurant
+d294598 (fork/feat/cafe-setup-v2) docs: refresh local commit archive through audit repairs
+9056e8f fix: repair sign-in, guest menu, and failing test suite
+9c30c87 chore: clean and organize project structure
 2fe397c fix(auth): use admin@dineloop email credential for demo admin
 834fb43 feat(auth): add stable demo admin credential for local demo
 f4b562b feat(setup): complete claim onboarding through T08
@@ -36,4 +40,6 @@ d084ea4 feat(setup): T03 claim service and API routes
 e6d4173 feat(setup): T01 claims migration and progress file
 393ef2a (feat/guest-flow-v2) Phase 4: Status and confirmation, domain change 1
 f90ebd7 Phase 2: Menu and item sheet redesign
-```
+3b1ab96 Phase 1: Foundation
+2d307f8 (origin/mvp/supabase-live, mvp/supabase-live) Descriptive message about your changes
+``

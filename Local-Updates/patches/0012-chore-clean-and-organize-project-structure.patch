@@ -1,7 +1,7 @@
 From 9c30c87d5a8532051350b6d25805186461564071 Mon Sep 17 00:00:00 2001
 From: syntexflowaiagency-blip <syntexflow.aiagency@gmail.com>
 Date: Tue, 22 Dec 2026 10:43:25 +0530
-Subject: [PATCH 12/13] chore: clean and organize project structure
+Subject: [PATCH 12/15] chore: clean and organize project structure
 
 Move loose docs into docs/, group reference projects under reference-projects/, remove stale build logs and generated lists, and archive local commits and reports under Local-Updates/.
 ---
