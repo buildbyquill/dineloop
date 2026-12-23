@@ -38,11 +38,19 @@ Live environment: `DATA_ADAPTER=supabase`, `NEXT_PUBLIC_DEMO_MODE=false`, `SUPAB
 
 **Fix:** Updated the E2E assertion to the current landing heading and subtitle.
 
-## 5. Production build
+## 5. Setup wizard step-reset race
+
+**Cause:** `app/setup/page.tsx` restored the saved step from `localStorage` on every `snapshot` change. The snapshot provider polls every 1.8s, so a poll immediately after `setStep(2)` could read the stale `localStorage` value (`1`) and jump the wizard back to step 1, failing `setup-venue.spec.mjs`.
+
+**Fix:** Restore the step once per restaurant id and only persist the step after restoration has completed.
+
+**Verified:** `npx playwright test tests/e2e/setup-venue.spec.mjs` → 1/1 pass.
+
+## 6. Production build
 
 `npm run build:next` hit a transient `next/font` Google Fonts download error on the first attempt (`Cannot read properties of null (reading '1')`). A clean retry compiled all 23 static pages and all API routes successfully. No code change needed; Google Fonts access from this machine is intermittent.
 
-## 6. Live Supabase schema drift
+## 7. Live Supabase schema drift
 
 Read-only schema probe found the project has **not** applied `supabase/migrations/20261219000001_cafe_setup_v2.sql`:
 
@@ -52,7 +60,7 @@ Read-only schema probe found the project has **not** applied `supabase/migration
 
 The app's core sign-in and ordering paths now tolerate the missing `must_change_password` column. **Before enabling claim codes or done-for-you onboarding on this Supabase project, apply that migration.** This requires SQL EXECUTE permission (Supabase SQL editor / management API), which is not available to the service-role key used here.
 
-## Verification summary
+## 8. Verification summary
 
 | Check | Result |
 |---|---|

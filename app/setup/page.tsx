@@ -41,6 +41,8 @@ export default function SetupPage() {
   const { snapshot, mutate, role, setRole, tableNumber } = useTableFlow();
   const router = useRouter();
   const [step, setStep] = useState(1);
+  const [stepRestored, setStepRestored] = useState(false);
+  const restoredForRestaurant = useRef<string | null>(null);
   const [profile, setProfile] = useState<RestaurantProfile | null>(null);
   const [profileReady, setProfileReady] = useState(false);
   const [tableCount, setTableCount] = useState(8);
@@ -97,17 +99,21 @@ export default function SetupPage() {
     if (!tableTouched) setTableCount(snapshot.tables.length);
   }, [snapshot, profile, logoUrl, tableTouched]);
 
+  // Restore the saved step once per restaurant. Running this on every snapshot
+  // poll would read a stale localStorage value and jump the wizard backwards
+  // immediately after advancing a step.
   useEffect(() => {
-    if (!snapshot) return;
-    const key = `dineloop.setup.step.${snapshot.restaurant.id}`;
-    const savedStep = Number(window.localStorage.getItem(key));
-    if (Number.isInteger(savedStep) && savedStep >= 1 && savedStep <= steps.length) setStep(savedStep);
+    if (!snapshot || restoredForRestaurant.current === snapshot.restaurant.id) return;
+    restoredForRestaurant.current = snapshot.restaurant.id;
+    const savedStep = Number(window.localStorage.getItem(`dineloop.setup.step.${snapshot.restaurant.id}`));
+    setStep(Number.isInteger(savedStep) && savedStep >= 1 && savedStep <= steps.length ? savedStep : 1);
+    setStepRestored(true);
   }, [snapshot]);
 
   useEffect(() => {
-    if (!snapshot) return;
+    if (!snapshot || !stepRestored) return;
     window.localStorage.setItem(`dineloop.setup.step.${snapshot.restaurant.id}`, String(step));
-  }, [snapshot?.restaurant.id, snapshot, step]);
+  }, [snapshot, step, stepRestored]);
 
   useEffect(() => {
     if (!profile || !profileReady) return;
