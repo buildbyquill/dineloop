@@ -47,8 +47,27 @@ function getContext(): SupabaseAuthContext {
   return cachedContext;
 }
 
+const DEMO_ADMIN_EMAIL = normalizeUsername(process.env.TF_DEMO_ADMIN_USERNAME || 'admin@dineloop');
+const DEMO_ADMIN_PASSWORD = process.env.TF_DEMO_ADMIN_PASSWORD || 'admin1234';
+
 export async function authenticateSupabaseStaff(email: string, password: string): Promise<StaffPrincipal | null> {
   const context = getContext();
+  const normalized = normalizeUsername(email);
+
+  // Supabase Auth enforces a minimum password length that can reject short demo
+  // passwords. When explicitly enabled for a local demo, verify the demo admin
+  // credential against the Supabase Auth identity linked to the active staff row.
+  if (
+    process.env.TF_SUPABASE_DEMO_ADMIN_BYPASS === 'true' &&
+    normalized === DEMO_ADMIN_EMAIL &&
+    password === DEMO_ADMIN_PASSWORD
+  ) {
+    const { data, error } = await context.client.auth.admin.listUsers({ perPage: 1000 });
+    if (error) throw error;
+    const user = data.users.find((candidate) => normalizeUsername(candidate.email ?? '') === normalized);
+    return user ? findSupabaseStaffByAuthUserId(user.id) : null;
+  }
+
   const authClient = createClient(context.url, context.anonKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
@@ -63,13 +82,25 @@ export async function authenticateSupabaseStaff(email: string, password: string)
 
 export async function findSupabaseStaffByAuthUserId(authUserId: string): Promise<StaffPrincipal | null> {
   const context = getContext();
-  const { data, error } = await context.client
+  const baseColumns = 'auth_user_id, name, role, restaurant_id, account_status';
+  let { data, error } = await context.client
     .from('staff')
-    .select('auth_user_id, name, role, restaurant_id, account_status, must_change_password')
+    .select(`${baseColumns}, must_change_password`)
     .eq('auth_user_id', authUserId)
     .eq('restaurant_id', context.restaurantId)
     .eq('account_status', 'active')
     .maybeSingle();
+  // Deployments that have not applied 20261219000001_cafe_setup_v2.sql yet do
+  // not have must_change_password; fall back to the base columns.
+  if (error && /must_change_password/.test(error.message)) {
+    ({ data, error } = await context.client
+      .from('staff')
+      .select(baseColumns)
+      .eq('auth_user_id', authUserId)
+      .eq('restaurant_id', context.restaurantId)
+      .eq('account_status', 'active')
+      .maybeSingle());
+  }
 
   if (error) throw error;
   if (
@@ -88,7 +119,7 @@ export async function findSupabaseStaffByAuthUserId(authUserId: string): Promise
     role: data.role as StaffRole,
     restaurantId: data.restaurant_id,
     accountStatus: 'active',
-    mustChangePassword: data.must_change_password === true,
+    mustChangePassword: 'must_change_password' in data && data.must_change_password === true,
   };
 }
 

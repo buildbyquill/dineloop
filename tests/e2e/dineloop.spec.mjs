@@ -166,8 +166,8 @@ test.describe('DineLoop Browser E2E & Responsive Verification', () => {
   test('Table 9 requires its current QR and accepts orders from its valid QR URL', async ({ page, request }) => {
     const tableUrls = await prepareVenue(request);
     await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'Scan. Order. Come back.' })).toBeVisible();
-    await expect(page.getByText('Guest? Scan the QR code on your table.')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Your Restaurant\. One Smarter System\./ })).toBeVisible();
+    await expect(page.getByText(/DineLoop brings your restaurant operations together/i)).toBeVisible();
     await expect(page.getByRole('link', { name: /Open customer/i })).toHaveCount(0);
 
     const demoResponse = await page.goto('/demo');
